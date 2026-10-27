@@ -7,6 +7,11 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+### Changed
+- 🔒 **Dependencies patched for the October 2026 advisories.** Pillow goes from 10.4 to 13.0, which closes a long run of image-decoder bugs published in mid-October, five of them rated critical. openMemo only uses Pillow to save the JPEG cover of a PDF, so the exposure was small, but the old line is not getting the fixes. The certificate bundle (certifi) now has a floor of 2026.10.18. The release before it still trusted the emSign roots whose intermediate keys were compromised, and openMemo fetches pages from the open web all day.
+
+  The frontend build tools move to Vite 7.3.7 and Vitest 4.1.12. Those advisories hit the dev server and the test runner, not the app itself, but I run the dev server on Windows, which is exactly where two of them bite. Nothing you use changes.
+
 ---
 ## [3.24.1] - 2026-12-09
 
