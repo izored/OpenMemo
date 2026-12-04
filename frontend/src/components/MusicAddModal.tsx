@@ -64,6 +64,9 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   // that cannot answer, and say why below.
   const lossless = losslessLink(url);
   const fetchOn = settings?.music_fetch_available ?? false;
+  // Lossy-only when the fallback is the one thing that can fetch: say M4A, not FLAC.
+  const losslessOn = settings?.music_lossless_available ?? false;
+  const fetchFormat = losslessOn ? 'lossless FLAC' : 'lossy M4A';
   const losslessBlocked = !!lossless && !fetchOn;
   const provider = fetchOn ? (lossless?.provider ?? null) : null;
   const losslessKind = lossless?.kind ?? null;
@@ -325,7 +328,12 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
               </button>
             </div>
             <p className="om-mm-provider mono">
-              <Icon name="info" size={11} /> Lossless via Qobuz — hi-res when available, CD otherwise.
+              <Icon name="info" size={11} />{' '}
+              {losslessOn
+                ? 'Lossless from your music sources: hi-res when one has it, CD quality otherwise.'
+                : fetchOn
+                  ? 'No lossless source is set up, so tracks come as lossy M4A from YouTube Music.'
+                  : 'No music source is set up yet. Add one in Settings → Files → Music sources.'}
             </p>
           </div>
         )}
@@ -357,14 +365,14 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="Spotify, Apple Music, YouTube…"
-                onKeyDown={(e) => e.key === 'Enter' && saveLink()}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !footDisabled) saveLink(); }}
               />
             </div>
 
             {provider ? (
               <div className="om-mm-spotify">
                 <span className="om-mm-badge">
-                  <Icon name="sparkles" size={11} /> {PROVIDER_LABEL[provider]} → lossless FLAC
+                  <Icon name="sparkles" size={11} /> {PROVIDER_LABEL[provider]} → {fetchFormat}
                 </span>
                 {llProbing && !llProbe ? (
                   <p className="om-mm-hint mono">Reading {PROVIDER_LABEL[provider]} link…</p>
@@ -412,7 +420,10 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
               </>
             ) : (
               <p className="om-mm-hint mono">
-                Spotify &amp; Apple Music links download as lossless FLAC. Other links (YouTube, SoundCloud…) are saved as songs — audio downloads right here in your library.
+                {fetchOn
+                  ? `Spotify & Apple Music links download as ${fetchFormat}.`
+                  : 'Spotify & Apple Music links need a music source in Settings.'}{' '}
+                Other links (YouTube, SoundCloud…) are saved as songs, and the audio downloads right here in your library.
               </p>
             )}
           </div>

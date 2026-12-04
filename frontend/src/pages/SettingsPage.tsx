@@ -522,7 +522,7 @@ function MusicSourcesRows({ profile, save }: { profile: AppSettings | null; save
             placeholder="https://addon.example.com/manifest.json"
             value={url}
             onChange={(e) => { setUrl(e.target.value); setMsg(''); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') add(); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !busy) add(); }}
             autoComplete="off"
             spellCheck={false}
           />
@@ -1897,7 +1897,7 @@ export function SettingsPage() {
       })
       .catch(() => {
         setMaxUploadMb(5120);
-        setProfile({ max_upload_mb: 5120, display_name: '', email: '', avatar_data_url: '', mailing_list_consent: false, auto_download_audio: true, auto_download_video: true, auto_file_by_source: true, auto_file_rules: [], music_quality: '16', music_provider: 'qobuz', chat_model: '', num_ctx: 0, yt_cookies_present: false, bg_image_ext: '', hidden_passcode_set: false, telegram_enabled: false, telegram_poll_minutes: 15, telegram_default_collection: 'Bot Inbox', telegram_force_localize: true, telegram_token_present: false, telegram_user_locked: false, music_relay_enabled: false, music_lossy_fallback: false, music_fetch_available: false, mesh_enabled: false, mesh_reachable: false, settings_card_layout: {}, install_kind: 'dev', platform: '', ollama_host: '' });
+        setProfile({ max_upload_mb: 5120, display_name: '', email: '', avatar_data_url: '', mailing_list_consent: false, auto_download_audio: true, auto_download_video: true, auto_file_by_source: true, auto_file_rules: [], music_quality: '16', music_provider: 'qobuz', chat_model: '', num_ctx: 0, yt_cookies_present: false, bg_image_ext: '', hidden_passcode_set: false, telegram_enabled: false, telegram_poll_minutes: 15, telegram_default_collection: 'Bot Inbox', telegram_force_localize: true, telegram_token_present: false, telegram_user_locked: false, music_relay_enabled: false, music_lossy_fallback: false, music_fetch_available: false, music_lossless_available: false, mesh_enabled: false, mesh_reachable: false, settings_card_layout: {}, install_kind: 'dev', platform: '', ollama_host: '' });
       });
   }, []);
 

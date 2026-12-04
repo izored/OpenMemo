@@ -185,8 +185,15 @@ def apple_track_meta(client: httpx.Client, url: str) -> dict:
             if str(((it.get("contentDescriptor") or {}).get("identifiers") or {}).get("storeAdamID") or it.get("id"))
             == str(want_id)
         ),
-        items[0],
+        None,
     )
+    if chosen is None:
+        # Only a page with one track can stand in for the one asked for. On an
+        # album page, track 1's title and length would send the music fetcher
+        # after a different song.
+        if want_id and len(items) > 1:
+            raise SpotiFlacError("That track is not on its Apple Music page")
+        chosen = items[0]
     meta = _track_from_item(chosen)
     # On an album page the track items carry no album name / per-track art (the
     # album shares one cover via the header). Backfill from the header so a

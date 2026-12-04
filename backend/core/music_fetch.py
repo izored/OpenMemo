@@ -66,7 +66,7 @@ def available() -> bool:
     """Whether any path can fetch a music track at all."""
     from backend.core import music_relay
 
-    return bool(ms.enabled_sources()) or lossy_enabled() or music_relay.is_enabled()
+    return bool(ms.fetching_sources()) or lossy_enabled() or music_relay.is_enabled()
 
 
 async def require_available() -> None:
@@ -121,13 +121,30 @@ def track_meta(client: httpx.Client, url: str, *, title: str | None = None, arti
     )
 
 
-def has_flac_on_disk(current_file: str | None) -> bool:
+def _flac_path(current_file: str | None) -> Path | None:
     if not current_file or not current_file.lower().endswith(".flac"):
-        return False
+        return None
     from backend.core.file_paths import resolve_memo_path
 
     path = resolve_memo_path(current_file)
-    return bool(path and path.exists())
+    return path if path and path.exists() else None
+
+
+def has_flac_on_disk(current_file: str | None) -> bool:
+    return _flac_path(current_file) is not None
+
+
+def flac_on_disk_score(current_file: str | None) -> int | None:
+    """`bits * rate` of the FLAC already on disk; 0 if its header is unreadable; None if there is none."""
+    path = _flac_path(current_file)
+    if path is None:
+        return None
+    try:
+        with open(path, "rb") as fh:
+            info = ms.flac_info(fh.read(42))
+    except OSError:
+        return 0
+    return info.bits * info.rate if info else 0
 
 
 # --------------------------------------------------------------------------- #
@@ -142,8 +159,10 @@ def _ytdlp_json(args: list[str], run: Runner) -> dict | None:
     try:
         proc = run(["yt-dlp", "-J", "--no-warnings", *_cookie_args(), *args],
                    capture_output=True, text=True, timeout=120)
+    except FileNotFoundError as e:
+        raise MusicFetchError("yt-dlp is not installed, so the lossy fallback cannot run") from e
     except (OSError, subprocess.TimeoutExpired):
-        return None
+        return None  # never str(e): a TimeoutExpired carries the argv, cookie path included
     if proc.returncode != 0:
         return None
     try:
@@ -161,14 +180,16 @@ def find_lossy(meta: TrackMeta, run: Runner = subprocess.run) -> dict | None:
     same rules as a lossless source: title, credited artists, length within
     three seconds, and not another version.
     """
-    query = f"{meta.artist} {meta.title}".strip()
+    query = ms.search_query(meta.title, meta.artist)
     search = _ytdlp_json(
         ["--flat-playlist", "--playlist-items", "1-8",
          f"https://music.youtube.com/search?q={quote(query)}#songs"],
         run,
     )
     entries = [e for e in (search or {}).get("entries") or [] if isinstance(e, dict)]
-    shortlist = [e for e in entries if e.get("id") and ms.key(e.get("title")) == ms.key(meta.title)][:4]
+    # The flat title keeps "(feat. …)"; the full lookup moves the guests into
+    # `artists`. Both are compared without guests or a remaster note.
+    shortlist = [e for e in entries if e.get("id") and ms.titles_match(meta.title, e.get("title") or "")][:4]
     for entry in shortlist:
         info = _ytdlp_json(
             ["--skip-download", "--no-playlist", f"https://music.youtube.com/watch?v={entry['id']}"], run,
@@ -183,7 +204,7 @@ def find_lossy(meta: TrackMeta, run: Runner = subprocess.run) -> dict | None:
             duration_ms = int(float(info.get("duration") or 0) * 1000)
         except (TypeError, ValueError):
             duration_ms = 0
-        if (ms.key(title) == ms.key(meta.title)
+        if ((ms.titles_match(meta.title, title) or ms.titles_match(meta.title, entry.get("title") or ""))
                 and ms.artists_match(meta.artist, artists)
                 and ms.duration_matches(meta.duration_ms, duration_ms)
                 and not ms.other_version(meta.title, meta.album, title, info.get("album"))):
@@ -202,7 +223,15 @@ def download_lossy(meta: TrackMeta, dest_dir: Path, *, run: Runner = subprocess.
     match = find_lossy(meta, run)
     if not match:
         return None
-    path = fetch(match["id"], str(dest_dir / f"{uuid.uuid4()}.%(ext)s"))
+    stem = str(uuid.uuid4())
+    try:
+        path = fetch(match["id"], str(dest_dir / f"{stem}.%(ext)s"))
+    except MusicFetchError:
+        _drop_partial(dest_dir, stem)
+        raise
+    except Exception as e:  # LocalizeError, TimeoutExpired (whose text holds the argv), OSError
+        _drop_partial(dest_dir, stem)
+        raise MusicFetchError(f"the lossy download failed ({type(e).__name__})") from e
     # Check the file that landed, not only the catalogue entry: a different
     # upload can sit behind the same id.
     try:
@@ -214,9 +243,15 @@ def download_lossy(meta: TrackMeta, dest_dir: Path, *, run: Runner = subprocess.
         actual_ms = 0
     if not ms.duration_matches(meta.duration_ms, actual_ms):
         path.unlink(missing_ok=True)
-        raise MusicFetchError("The lossy copy turned out to be a different length from the song.")
+        raise MusicFetchError("the lossy copy turned out to be a different length from the song")
     _tag_lossy(path, meta)
     return {"path": str(path), "label": f"lossy {path.suffix.lstrip('.').upper()} from YouTube Music"}
+
+
+def _drop_partial(dest_dir: Path, stem: str) -> None:
+    """yt-dlp runs with --no-part, so a failed download can leave `<stem>.m4a` behind."""
+    for leftover in dest_dir.glob(f"{stem}.*"):
+        leftover.unlink(missing_ok=True)
 
 
 def _tag_lossy(path: Path, meta: TrackMeta) -> None:
@@ -250,16 +285,22 @@ def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: s
 
     Returns ``{path, type, filename, title, artist, album, cover, lossless, label}``.
     Raises MusicFetchError with the reasons when nothing qualified, or
-    KeptExistingFlac when the only thing left was a lossy copy and a FLAC is
-    already on disk.
+    KeptExistingFlac when a FLAC is already on disk and nothing verifiably
+    better was found (the memo stays as it is: done, same file).
     """
     from backend.core import music_relay
 
-    sources = ms.enabled_sources()
+    sources = ms.fetching_sources()
     relay_on = music_relay.is_enabled()
     lossy_on = lossy_enabled()
     if not sources and not relay_on and not lossy_on:
         raise MusicFetchError(NO_SOURCE_MESSAGE)
+
+    # A FLAC already on disk is only ever replaced by a better verified FLAC.
+    # Not by a lossy copy, not by the same quality again, not by a 16-bit copy
+    # of a 24-bit master: a playlist "download all" deletes the file it
+    # replaces, so a downgrade here would delete the better one.
+    have = flac_on_disk_score(current_file)
 
     dest_dir.mkdir(parents=True, exist_ok=True)
     own = client is None
@@ -283,6 +324,10 @@ def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: s
             notes: list[str] = []
             found = ms.resolve(meta.title, meta.artist, meta.duration_ms, album=meta.album,
                                sources=sources, report=notes.append)
+            if have is not None:
+                if found and not any(r.score > have for r in found):
+                    raise KeptExistingFlac("The FLAC you have is already as good as any source's copy, so it was kept.")
+                found = [r for r in found if r.score > have]
             for best in found[:2]:
                 dest = dest_dir / f"{uuid.uuid4()}.flac"
                 try:
@@ -301,6 +346,11 @@ def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: s
                 else "no lossless source had it"
             )
 
+        # Past this point nothing can be shown to beat the FLAC on disk: the
+        # relay's quality is unknown until it has downloaded, and lossy is lossy.
+        if have is not None:
+            raise KeptExistingFlac("No lossless source has a better copy right now, so the FLAC you have was kept.")
+
         # 2. The legacy relay, while it is still switched on.
         if relay_on:
             try:
@@ -309,17 +359,18 @@ def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: s
             except Exception as e:
                 reasons.append(f"the SpotiFLAC relay failed ({_short(e)})")
 
-        # 3. Lossy, never over a FLAC that is there.
+        # 3. Lossy.
         if lossy_on and meta.duration_ms > 0:
-            if has_flac_on_disk(current_file):
-                raise KeptExistingFlac(
-                    "No lossless source has this track right now, so the FLAC you have was kept."
-                )
-            got = download_lossy(meta, dest_dir, run=run, fetch=lossy_fetch)
-            if got:
-                log.info("music: %s · %s → %s", meta.artist, meta.title, got["label"])
-                return result(got["path"], False, got["label"])
-            reasons.append("YouTube Music had no copy of the same length")
+            try:
+                got = download_lossy(meta, dest_dir, run=run, fetch=lossy_fetch)
+            except MusicFetchError as e:
+                reasons.append(str(e).rstrip("."))
+                got = None
+            else:
+                if got:
+                    log.info("music: %s · %s → %s", meta.artist, meta.title, got["label"])
+                    return result(got["path"], False, got["label"])
+                reasons.append("YouTube Music had no copy of the same length")
         elif not lossy_on:
             reasons.append("lossy fallback is off")
     finally:

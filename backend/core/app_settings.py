@@ -202,6 +202,10 @@ def get_settings() -> dict[str, Any]:
     # has its own redacted route (GET /api/settings/music-sources) and is never
     # part of the settings blob.
     sources = data.pop(_MUSIC_SOURCES_KEY, None) or []
+    lossless_ok = bool(data.get("music_relay_enabled")) or any(
+        isinstance(x, dict) and x.get("url") and x.get("enabled", True) and x.get("downloads", True)
+        for x in (sources if isinstance(sources, list) else [])
+    )
     # Mesh key material. `mesh_secret` is the 32-byte root every Mesh key is
     # derived from, and `mesh_code_words` is the same secret in the form a
     # person can type — either one is enough to join the Mesh and decrypt what
@@ -216,15 +220,13 @@ def get_settings() -> dict[str, Any]:
         "hidden_passcode_set": hidden_passcode_set(),
         "telegram_token_present": telegram_token_present(),
         "telegram_user_locked": telegram_user_locked(),
-        # Whether a Spotify / Apple Music link can be pulled at all: a source is
-        # switched on, the lossy fallback is, or the legacy relay is. Worked out
-        # here from the raw file rather than through core/music_fetch, which
-        # reads these settings itself and would recurse.
-        "music_fetch_available": bool(
-            data.get("music_relay_enabled")
-            or data.get("music_lossy_fallback")
-            or any(isinstance(x, dict) and x.get("enabled", True) for x in sources)
-        ),
+        # Whether a Spotify / Apple Music link can be pulled at all, and whether
+        # losslessly: a source that is switched on and allows downloads, the
+        # legacy relay, or (lossy only) the fallback. Worked out here from the
+        # raw file rather than through core/music_fetch, which reads these
+        # settings itself and would recurse. Same rule as music_sources.can_download.
+        "music_lossless_available": lossless_ok,
+        "music_fetch_available": bool(lossless_ok or data.get("music_lossy_fallback")),
         # Not preferences: facts about the install, so the one SPA served by the
         # Mac app, Docker and a dev checkout can stop telling two thirds of its
         # users something false about paths, ports and updates (core/install.py).
@@ -451,6 +453,25 @@ def set_music_sources(sources: list[dict]) -> None:
         current = _read()
         current[_MUSIC_SOURCES_KEY] = sources
         _write_raw(current)
+
+
+def mutate_music_sources(fn):
+    """Read, change and write the source list as one step under the settings lock.
+
+    `fn` gets the list, changes it in place and may return a value, which is
+    passed back. If it raises, nothing is written. Two edits at once (an add
+    still reading its manifest while you switch another source off) used to
+    write back each other's stale copy; this is the only way the list changes.
+    `fn` must not call anything that takes the lock itself.
+    """
+    with _LOCK:
+        current = _read()
+        value = current.get(_MUSIC_SOURCES_KEY)
+        sources = [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+        out = fn(sources)
+        current[_MUSIC_SOURCES_KEY] = sources
+        _write_raw(current)
+        return out
 
 
 

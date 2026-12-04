@@ -2354,6 +2354,7 @@ async def _localize_music_track(memo_id: str, url: str, ws: str):
 
     from backend.config import settings as cfg
     from backend.core.app_settings import get_settings
+    from backend.core.file_paths import resolve_memo_path
     from backend.core.music_fetch import KeptExistingFlac, MusicFetchError, fetch_track
 
     quality = str(get_settings().get("music_quality", "24"))
@@ -2398,6 +2399,17 @@ async def _localize_music_track(memo_id: str, url: str, ws: str):
     async with AsyncSessionLocal() as db:
         memo = await db.get(Memo, memo_id)
         if not memo:
+            Path(result["path"]).unlink(missing_ok=True)
+            return
+        # A localize and a re-pull of the same memo are different job kinds, so
+        # both can run at once. If the other one put a file on the memo while
+        # this fetch ran, the first file stays: the FLAC guard in fetch_track
+        # only saw the memo as it was when this job started.
+        now_on_memo = resolve_memo_path(memo.file_path) if memo.file_path else None
+        if memo.file_path != current_file and now_on_memo is not None and now_on_memo.exists():
+            log.info("music localize memo=%s: another job already set a file, dropping %s",
+                     memo_id, result.get("label"))
+            Path(result["path"]).unlink(missing_ok=True)
             return
         memo.file_path = result["path"]
         memo.type = "audio"

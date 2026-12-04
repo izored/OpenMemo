@@ -467,6 +467,8 @@ export interface AppSettings {
   /** Read-only. Whether a Spotify / Apple Music link can be pulled at all: a
    *  music source is on, the lossy fallback is, or the legacy relay is. */
   music_fetch_available: boolean;
+  // Computed: a downloadable lossless source or the legacy relay. False with only the lossy fallback on.
+  music_lossless_available: boolean;
   /** Mesh (ADR-024): two-way device sync. Gates the whole feature. */
   mesh_enabled: boolean;
   /** Whether the Mesh listener accepts connections from other machines. Off =
