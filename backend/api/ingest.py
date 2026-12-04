@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 # Shares the "openmemo.music" logger with the resolver so a track's whole
-# journey (resolve → community relay status → store/fail) reads as one trail.
+# journey (sources asked → verified → store/fail) reads as one trail.
 log = logging.getLogger("openmemo.music")
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
@@ -31,8 +31,8 @@ from sqlalchemy.orm.attributes import set_committed_value
 from backend.db.models import Memo, Collection, memo_collections
 from backend.core.security import sanitize_workspace_id, validate_url, FileUploadHandler
 # Apple Music and Spotify links exist only to be pulled as music, so the whole
-# surface 404s while nothing can fetch one: no music source, no lossy fallback
-# and no relay (core/music_fetch.py).
+# surface 404s while nothing can fetch one: no music source that can download
+# and no lossy fallback (core/music_fetch.py).
 from backend.core.music_fetch import require_available as music_fetch_available
 from backend.core.classify import derive_memo_type, derive_audio_kind
 
@@ -1201,7 +1201,7 @@ async def ingest_playlist(
     }
 
 
-# --- Spotify ingestion (SpotiFLAC integration) ---
+# --- Spotify ingestion (metadata from the public embed; audio from music sources) ---
 
 @router.post("/spotify/probe", dependencies=[Depends(music_fetch_available)])
 async def probe_spotify_url(data: SpotifyProbe, db: AsyncSession = Depends(get_db)):
@@ -1263,12 +1263,12 @@ async def ingest_spotify(
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Ingest a Spotify track / album / playlist as lossless music (SpotiFLAC).
+    """Ingest a Spotify track / album / playlist as music (core/music_fetch).
 
     A track becomes one music memo; an album/playlist becomes a playlist
     collection plus one music memo per track. Each track's `source_url` is its
     canonical Spotify URL, so the shared localize pipeline (which dispatches
-    Spotify sources to the FLAC resolver) downloads it — per track, all at
+    Spotify sources to the music fetcher) downloads it: per track, all at
     once, or right now when `download` is true.
     """
     import asyncio
@@ -1410,7 +1410,7 @@ async def ingest_spotify(
             title=track["title"],
             audio_artist=track.get("artist"),
             # An album's tracks share the album name; playlist tracks get
-            # theirs later from the Qobuz match during download.
+            # theirs later if the fetch learns it.
             audio_album=probed["title"][:200] if kind == "album" else None,
             source_url=turl,
             source_domain="open.spotify.com",
@@ -1449,11 +1449,11 @@ async def ingest_spotify(
     }
 
 
-# --- Apple Music ingestion (second SpotiFLAC front-end, ADR-019) ---
+# --- Apple Music ingestion (second metadata front-end, ADR-019) ---
 # Apple Music shares the Spotify path's request/response contract exactly (a
 # track/album/playlist URL in, the same preview + ingest shapes out), so it
 # reuses SpotifyProbe/SpotifyIngest and the same lossless settings — only the
-# metadata front-end differs. Audio still comes from Qobuz.
+# metadata front-end differs. Audio comes from the music sources.
 _APPLE_DOMAIN = "music.apple.com"
 _APPLE_FAVICON = None
 
@@ -1570,7 +1570,7 @@ async def ingest_apple(
             title=meta["title"],
             audio_artist=meta.get("artist"),
             # Apple's track meta already carries the album (header fallback),
-            # unlike the Spotify embed — set it now rather than wait for Qobuz.
+            # unlike the Spotify embed, so set it now.
             audio_album=(meta.get("album") or None),
             source_url=meta["apple_url"],
             source_domain=_APPLE_DOMAIN,
@@ -1753,8 +1753,9 @@ async def download_playlist_task(
     never aborts the rest; failures stay retryable per memo via Make-it-local.
 
     Tracks that end the pass in `error` get one more pass after a cooldown —
-    the shared Qobuz community endpoint rate-limits bursts (429), so on bigger
-    albums a few tracks routinely fail the first time and succeed minutes later.
+    a music source can rate-limit a burst (429, and it is then held for at
+    least 30 s), so on bigger albums a few tracks can fail the first time and
+    succeed minutes later.
 
     A pause request (Music page) stops the loop at the next track boundary; the
     track in flight finishes, the rest are left for the pause endpoint to reset
@@ -2346,18 +2347,15 @@ async def _localize_music_track(memo_id: str, url: str, ws: str):
     Never raises into the caller.
 
     Which source the audio comes from is decided in core/music_fetch: your
-    lossless sources first, the legacy relay while it is on, then the lossy
-    fallback if you turned it on. A FLAC already on disk is never replaced by a
+    lossless sources first, then the lossy fallback if you turned it on. A FLAC already on disk is never replaced by a
     lossy copy; that case comes back as KeptExistingFlac and the memo stays done.
     """
     import asyncio
 
     from backend.config import settings as cfg
-    from backend.core.app_settings import get_settings
     from backend.core.file_paths import resolve_memo_path
     from backend.core.music_fetch import KeptExistingFlac, MusicFetchError, fetch_track
 
-    quality = str(get_settings().get("music_quality", "24"))
     dest_dir = Path(cfg.FILES_DIR) / ws
 
     async with AsyncSessionLocal() as db:
@@ -2381,7 +2379,7 @@ async def _localize_music_track(memo_id: str, url: str, ws: str):
     try:
         result = await asyncio.to_thread(
             fetch_track, url, dest_dir,
-            title=title, artist=artist, cover=cover, current_file=current_file, quality=quality,
+            title=title, artist=artist, cover=cover, current_file=current_file,
         )
     except KeptExistingFlac as e:
         log.info("music localize memo=%s: %s", memo_id, e)
@@ -2443,8 +2441,8 @@ async def localize_memo_task(memo_id: str, mode: str, quality: int | None = None
     default setting is no cap at all: a kept copy is an archive copy.
     Status flows pending → processing → done | error on memo.localize_status.
 
-    Spotify track sources take a different route entirely (no yt-dlp): the
-    SpotiFLAC integration resolves a lossless FLAC. Dispatching here means
+    Spotify and Apple Music track sources take a different route entirely:
+    core/music_fetch asks the music sources, then the opt-in lossy fallback. Dispatching here means
     every entry point — the per-track chip, a playlist's "download all", and
     the playlist auto-download pass — handles Spotify with zero extra wiring.
     """

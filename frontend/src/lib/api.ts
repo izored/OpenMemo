@@ -162,7 +162,7 @@ export const ingestApi = {
       entries?: { title: string; artist?: string | null }[];
       already_saved?: { id: string; name: string } | null;
     }>('/ingest/spotify/probe', { method: 'POST', body: JSON.stringify({ url }) }),
-  // Ingest a Spotify link as lossless music (SpotiFLAC). A track → one music
+  // Ingest a Spotify link as music (fetched from your music sources). A track → one music
   // memo; an album/playlist → a playlist collection + one memo per track.
   // quality: '16' (CD) | '24' (hi-res). download=false saves remote, pull later.
   spotify: (
@@ -194,7 +194,7 @@ export const ingestApi = {
       entries?: { title: string; artist?: string | null }[];
       already_saved?: { id: string; name: string } | null;
     }>('/ingest/apple/probe', { method: 'POST', body: JSON.stringify({ url }) }),
-  // Ingest an Apple Music link as lossless music (Qobuz audio). Verbatim sibling
+  // Ingest an Apple Music link as music (fetched from your music sources). Verbatim sibling
   // of `spotify` — a track → one memo; an album/playlist → collection + tracks.
   apple: (
     url: string,
@@ -429,9 +429,9 @@ export interface AppSettings {
   auto_file_by_source: boolean;
   auto_file_rules: { domain: string; collection_id: string }[] | null;
   auto_download_video: boolean;
-  // Spotify → FLAC lossless quality: '16' (CD) | '24' (hi-res). SpotiFLAC.
+  // Spotify → FLAC lossless quality: '16' (CD) | '24' (hi-res). Saved preference; music sources take the best verified FLAC.
   music_quality: '16' | '24';
-  // Preferred lossless source — only 'qobuz' is wired today.
+  // Legacy provider name, still carried by Mesh magnets.
   music_provider: string;
   // Default Ollama chat model for AI features, server-side so every client
   // and the backend's own calls (summaries) agree. '' = backend env default.
@@ -457,17 +457,13 @@ export interface AppSettings {
   // Pull media locally for every bot save (download on save regardless of the
   // embed-host rule) so on-the-go captures survive takedown.
   telegram_force_localize: boolean;
-  /** The lossless music relay (Apple Music + Spotify → FLAC). Off by default;
-   *  while off, every relay and music-link route 404s and nothing is sent to
-   *  the third-party relay at all. */
-  music_relay_enabled: boolean;
   /** Lossy YouTube Music copy when no lossless source has a track. Off by
    *  default. The server never lets it replace a FLAC that is on disk. */
   music_lossy_fallback: boolean;
   /** Read-only. Whether a Spotify / Apple Music link can be pulled at all: a
-   *  music source is on, the lossy fallback is, or the legacy relay is. */
+   *  music source that can download is on, or the lossy fallback is. */
   music_fetch_available: boolean;
-  // Computed: a downloadable lossless source or the legacy relay. False with only the lossy fallback on.
+  /** Read-only. A music source that can download is on. False with only the lossy fallback. */
   music_lossless_available: boolean;
   /** Mesh (ADR-024): two-way device sync. Gates the whole feature. */
   mesh_enabled: boolean;
@@ -728,17 +724,6 @@ export const settingsApi = {
       method: 'POST',
       body: JSON.stringify({ passcode }),
     }),
-  // Lossless music relay (Apple Music + Spotify). The relay now issues sessions
-  // only after a challenge a person completes in a browser, so verification is
-  // a link the user opens, not something the app can do on their behalf.
-  musicRelayStatus: () => fetchJSON<MusicRelayStatus>('/settings/music-relay/status'),
-  musicRelayVerifyStart: (callbackBase: string) =>
-    fetchJSON<{ challenge_url: string; state: string }>('/settings/music-relay/verify/start', {
-      method: 'POST',
-      body: JSON.stringify({ callback_base: callbackBase }),
-    }),
-  musicRelayDisconnect: () =>
-    fetchJSON<MusicRelayStatus>('/settings/music-relay/session', { method: 'DELETE' }),
   // Lossless music add-ons, in lookup order. Every answer is the redacted view:
   // an add-on URL can carry a token, so only its host comes back.
   musicSources: () => fetchJSON<MusicSource[]>('/settings/music-sources'),
@@ -770,21 +755,6 @@ export interface MusicSource {
   /** False = the add-on asked not to be used for downloads, so it never is. */
   downloads: boolean;
   version: string;
-}
-
-export interface MusicRelayStatus {
-  /** Whether the feature is switched on at all. False = everything else here
-   *  is moot and the rest of the relay surface 404s. */
-  enabled: boolean;
-  verified: boolean;
-  expires_at: string | null;
-  /** A session was set up at some point — tells "never verified" from "lapsed". */
-  was_verified: boolean;
-  expired: boolean;
-  /** Whole days only, so a 12-hour session reads 0. Prefer expires_in_seconds. */
-  expires_in_days: number | null;
-  /** Time left on the session. The relay grants twelve hours, not days. */
-  expires_in_seconds: number | null;
 }
 
 export interface LibraryIntegrity {

@@ -2,11 +2,11 @@
 
     1. Your lossless sources (core/music_sources). Every enabled one is asked;
        the best verified FLAC wins, your order breaks ties.
-    2. The legacy SpotiFLAC relay, only while its switch is still on. Its hosts
-       stopped resolving in late 2026; it stays here so an install that has it
-       on keeps behaving the same until the setting is retired.
-    3. A lossy copy from YouTube Music, only if you turned that on, and **never
+    2. A lossy copy from YouTube Music, only if you turned that on, and **never
        in place of a FLAC that is already on disk**.
+
+The shared SpotiFLAC relay that used to be the only path was retired in
+December 2026, after its hosts stopped resolving for good.
 
 Spotify and Apple are only where the track's identity comes from: title,
 artist, album, cover and, most importantly, its length. Every step matches on
@@ -64,16 +64,14 @@ def lossy_enabled() -> bool:
 
 def available() -> bool:
     """Whether any path can fetch a music track at all."""
-    from backend.core import music_relay
-
-    return bool(ms.fetching_sources()) or lossy_enabled() or music_relay.is_enabled()
+    return bool(ms.fetching_sources()) or lossy_enabled()
 
 
 async def require_available() -> None:
     """FastAPI dependency: the Spotify / Apple routes 404 when nothing can fetch a track.
 
-    The same 404-not-403 reasoning as music_relay.require_enabled: a feature that
-    cannot do anything looks like one that is not there.
+    A feature that cannot do anything looks like one that is not there, so this
+    is a 404 rather than a 403, like the other feature gates.
     """
     from fastapi import HTTPException
 
@@ -278,7 +276,7 @@ def _join(reasons: list[str]) -> str:
 
 
 def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: str | None = None,
-                cover: str | None = None, current_file: str | None = None, quality: str = "24",
+                cover: str | None = None, current_file: str | None = None,
                 client: httpx.Client | None = None, run: Runner = subprocess.run,
                 lossy_fetch: Callable[[str, str], Path] = _default_lossy_download) -> dict:
     """Fetch one Spotify / Apple Music track into `dest_dir`. Blocking: run it in a thread.
@@ -288,12 +286,9 @@ def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: s
     KeptExistingFlac when a FLAC is already on disk and nothing verifiably
     better was found (the memo stays as it is: done, same file).
     """
-    from backend.core import music_relay
-
     sources = ms.fetching_sources()
-    relay_on = music_relay.is_enabled()
     lossy_on = lossy_enabled()
-    if not sources and not relay_on and not lossy_on:
+    if not sources and not lossy_on:
         raise MusicFetchError(NO_SOURCE_MESSAGE)
 
     # A FLAC already on disk is only ever replaced by a better verified FLAC.
@@ -346,20 +341,11 @@ def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: s
                 else "no lossless source had it"
             )
 
-        # Past this point nothing can be shown to beat the FLAC on disk: the
-        # relay's quality is unknown until it has downloaded, and lossy is lossy.
+        # Past this point nothing can beat the FLAC on disk: lossy is lossy.
         if have is not None:
             raise KeptExistingFlac("No lossless source has a better copy right now, so the FLAC you have was kept.")
 
-        # 2. The legacy relay, while it is still switched on.
-        if relay_on:
-            try:
-                got = _legacy_relay(url, dest_dir, quality, meta)
-                return result(got["path"], True, "FLAC from the SpotiFLAC relay", got.get("album"))
-            except Exception as e:
-                reasons.append(f"the SpotiFLAC relay failed ({_short(e)})")
-
-        # 3. Lossy.
+        # 2. Lossy.
         if lossy_on and meta.duration_ms > 0:
             try:
                 got = download_lossy(meta, dest_dir, run=run, fetch=lossy_fetch)
@@ -377,20 +363,3 @@ def fetch_track(url: str, dest_dir: Path, *, title: str | None = None, artist: s
         if own:
             client.close()
     raise MusicFetchError(_join(["Nothing fetched: " + reasons[0], *reasons[1:]]) if reasons else NO_SOURCE_MESSAGE)
-
-
-def _short(e: Exception) -> str:
-    if isinstance(e, httpx.ConnectError):
-        return "could not reach it"
-    if isinstance(e, httpx.TimeoutException):
-        return "timed out"
-    text = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
-    return text[:80]
-
-
-def _legacy_relay(url: str, dest_dir: Path, quality: str, meta: TrackMeta) -> dict:
-    from backend.core.apple_music import download_apple_track, is_apple_track_url
-    from backend.core.spotiflac import download_spotify_track
-
-    fn = download_apple_track if is_apple_track_url(url) else download_spotify_track
-    return fn(url, dest_dir, quality, meta.title or None, meta.artist or None, meta.cover)

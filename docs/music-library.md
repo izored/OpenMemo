@@ -32,7 +32,7 @@ Playlists are collections. No new table, one new column.
 - `collections.source_url` — the playlist URL it was pulled from. Nullable. Kept for provenance and a future re-sync.
 - `collections.music_kind` — `'album'` or `'playlist'` (NULL reads as playlist). What the source actually was: Spotify `/album/` links and YouTube `OLAK5uy_` list ids are albums. Backfilled from `source_url` at startup. Albums show a single cover and an "Album" label; playlists keep the 4-cover collage.
 - `collections.description` — an optional blurb shown under the playlist title. The column already existed for standard collections; playlists now use it too. It seeds from the source link on import (where the provider carries one) and the user can rewrite or clear it. No migration.
-- `memos.audio_album` — the album a track belongs to (music only). Set at ingest for album sources, or from the Qobuz match when a Spotify download resolves. Shown in the big player and the OS media overlay.
+- `memos.audio_album`: the album a track belongs to (music only). Set at ingest for album sources and for Apple tracks, whose page names the album. Shown in the big player and the OS media overlay.
 
 The collections API filters by kind server-side. `GET /api/collections` returns standard collections only, so the sidebar, the collections page, and every collection picker hide playlists with zero frontend changes. `?kind=playlist` returns playlists. `?kind=all` returns everything.
 
@@ -50,42 +50,28 @@ The Music page has its own add surface, separate from the global New Memo panel 
 
 A gear in the header opens a settings drawer with the auto-download-linked-audio toggle (`auto_download_audio`). Lossless quality is **not** a user choice: the chain always asks for hi-res (24-bit) and downgrades to 16-bit CD on its own when a release has no hi-res master (see "Quality is automatic" below). `music_quality` defaults to `24` and is no longer surfaced.
 
-## Spotify → lossless FLAC
+## Spotify and Apple Music links
 
-Spotify is not a yt-dlp source and has no public download, but people paste Spotify links and want lossless. So openMemo ports the account-free chain from the open-source [SpotiFLAC](https://github.com/spotbye/SpotiFLAC) project into `backend/core/spotiflac.py` (ADR-017). The whole chain needs no Spotify login:
+Neither platform is a download source, and openMemo never takes audio from either. They are where a track's **identity** comes from: title, artists, cover, the album where the page has it, and most importantly its **length**. The audio comes from somewhere you choose (ADR-030).
 
-1. **Metadata** comes from the public `open.spotify.com/embed/<kind>/<id>` page — its `__NEXT_DATA__` JSON carries title, artist, cover, and the track list for albums and playlists. No token, no TOTP.
-2. **ISRC** is resolved through song.link (Odesli), falling back to Deezer's public API.
-3. **A Qobuz track id** comes from the signed Qobuz public API (embedded default app credentials, MD5 request signature), searched by ISRC then by "title artist".
-4. **The FLAC URL** comes from the SpotiFLAC community endpoint (`/api/dl`), which returns a *direct* Qobuz stream — no DRM, no transcode. It is streamed to `FILES_DIR`, magic-byte checked (`fLaC`).
-5. **Tags are written after download.** The CDN serves the file with zero tags and no art, so openMemo writes Vorbis tags (title, artist, album) plus embedded cover art with mutagen. The album name comes from the Qobuz search match — the only link in the chain that has it. It also lands on the memo as `audio_album`.
+1. **Metadata.** Spotify: the public `open.spotify.com/embed/<kind>/<id>` page, whose `__NEXT_DATA__` JSON carries title, artists, cover, length and the track list for albums and playlists (`backend/core/spotiflac.py`). Apple Music: the public `music.apple.com` page, whose `<script id="serialized-server-data">` carries the same plus the album (`backend/core/apple_music.py`). No login, no token, no MusicKit JWT. Spotify's embed never says the album.
+2. **Your music sources** (`backend/core/music_sources.py`). Add-ons you add in Settings → Files → Music sources, speaking BitChord's open HTTP add-on protocol (`manifest.json`, `search`, `stream/<id>`), the one OpenTune and its community add-ons use. None ship with openMemo. Every enabled source is asked at once; a result has to be the **same recording**: title, artists and a length within three seconds, and not an instrumental, karaoke, remix, slowed or sped-up cut. Guests, accents and remaster notes count however each catalogue spells them.
+3. **The FLAC is checked before and after.** The first 42 bytes (STREAMINFO) must say native FLAC of the right length before anything downloads. The download goes to a `.part` file and only becomes the memo's file once every byte the server promised has arrived and the whole file decodes (ffmpeg) to the song's length. The best verified copy wins (bits × sample rate); your order breaks ties.
+4. **Lossy fallback, off by default** (`backend/core/music_fetch.py`). When no source has a track, an M4A from YouTube Music through yt-dlp, held to the same identity rules.
+5. **Tags are written after download.** Vorbis tags (title, artist, album) plus embedded cover art with mutagen, so the file keeps its identity outside openMemo.
 
-Only Qobuz is wired today, because its community provider returns an undecrypted FLAC. The Tidal and Amazon community providers return encrypted DASH / MP4 (CENC) that would need an MP4 decryptor plus ffmpeg; the resolver is provider-shaped and `music_provider` exists so they can be added without a migration.
+**A FLAC on disk is only ever replaced by a better FLAC.** Not by a lossy copy, not by the same quality again, not by a 16-bit copy of a 24-bit master. That rule lives in `fetch_track`, not in the UI, because a playlist's **Download all** deletes the file it replaces.
 
-**Where the bytes come from.** The community relay (`qbz-foss.spotbye.qzz.io`, run by the SpotiFLAC project, not Qobuz) holds a real Qobuz account; it logs in and returns a **signed, time-limited URL on `streaming-qobuz-std.akamaized.net`** — Qobuz's own master FLAC on Akamai. The audio streams Qobuz CDN → disk; it never passes through the relay. It is a single hobbyist-run dependency, so lossless is treated as a bonus, never load-bearing — if it disappears, ingest fails per track (retryable) and nothing else breaks.
+Ingestion is the same for both platforms (`POST /api/ingest/spotify` and `/api/ingest/apple`, each with `/probe` for the preview, sharing one request contract):
 
-**Quality is automatic (hi-res → CD).** The chain always asks for 24-bit. The relay does **not** fall back server-side — a hi-res request for a CD-only release returns HTTP 400 — so `_community_flac_url` catches that one case, drops to 16-bit, and retries. Result: every track gets the best quality it actually has, with no user setting and no error. The relay also rate-limits (429, `Retry-After`), handled by bounded backoff.
-
-Ingestion mirrors the yt-dlp playlist flow exactly (`POST /api/ingest/spotify`, with `/probe` for the preview):
-
-- A **track** becomes one music memo (`source_url` = `open.spotify.com/track/<id>`).
+- A **track** becomes one music memo (`source_url` = the canonical track URL; Apple's carries `?i=`).
 - An **album or playlist** becomes a playlist-kind collection plus one music memo per track, same dedupe/reuse rules as the yt-dlp path.
 
-The crucial reuse: a Spotify track source is detected inside the shared `localize_memo_task`, which routes it to the FLAC resolver instead of yt-dlp. So the per-track download chip, the playlist's **Download all**, and playlist auto-download all handle Spotify with no extra wiring — the same single-seam win the rest of Music V2 is built on. Status rides the same `pending → processing → done | error`.
+The crucial reuse: a Spotify or Apple track source is detected inside the shared `localize_memo_task`, which routes it to `fetch_track` instead of yt-dlp. So the per-track download chip, the playlist's **Download all**, and playlist auto-download all handle both with no extra wiring. Status rides the same `pending → processing → done | error` field. The routes 404 while nothing can fetch a track, and the add sheet says so.
 
-The community endpoint is shared and rate-limited; the resolver ports SpotiFLAC's `Retry-After` backoff, and playlist downloads stay sequential. Even so, bigger albums can trip the 429 window — so the playlist downloader takes a second pass at every still-errored track after a 90-second cooldown, which empirically clears it. Stubborn tracks stay retryable per memo. The embed track list caps around 50 entries for very large playlists — the cost of the no-account path.
+A source that rate-limits (HTTP 429) is held for at least 30 seconds, so the playlist downloader takes a second pass at every still-errored track after a 90-second cooldown. The Spotify embed's track list caps around 50; Apple's page serialized a 67-track test playlist **67 of 67**. Pulling the full list of an arbitrarily long playlist would need an authenticated API, deliberately out of scope.
 
-## Apple Music → lossless FLAC
-
-Apple Music is a **second front-end onto the exact same chain** (ADR-019). The insight from ADR-017 is that only the first two steps are platform-specific: once a track has an ISRC, the Qobuz → community → FLAC → tag back half is platform-neutral. So `backend/core/apple_music.py` adds only the new half and imports the rest of `spotiflac.py` verbatim — **the audio still comes from Qobuz**, never Apple.
-
-1. **Metadata** comes from the public `music.apple.com` page — its `<script id="serialized-server-data">` JSON carries the playlist/album title, cover, and the full tracklist (title, artist, album, cover, canonical track URL). No MusicKit token. Apple prefers a flat `artistName`; on an album page the per-track items share the album's single header artwork, so a single-track save backfills album + cover from the header.
-2. **ISRC** resolves through the *same* `_resolve_isrc` — it feeds any URL (Apple included) to song.link, falling back to Deezer.
-3–5. **Qobuz id, FLAC URL, and tagging are identical** — the same imported helpers the Spotify path uses.
-
-Ingestion mirrors the Spotify endpoints exactly (`POST /api/ingest/apple` + `/probe`), reusing the same request bodies: a track → one music memo (`source_url` = the canonical Apple URL, which carries `?i=`); an album/playlist → a playlist collection + one memo per track. Apple track sources are detected beside Spotify ones in `localize_memo_task`, so every download affordance handles them with no extra wiring.
-
-Where Apple differs from Spotify: the no-auth page serializes far more of a long playlist — a 67-track test playlist came through **67 of 67** (Spotify's embed caps near 50). Very long lists may still truncate; pulling the full list of an arbitrarily long playlist would need Apple's authenticated amp-api (a MusicKit developer JWT), deliberately out of scope for the no-account path.
+Until December 2026 the audio came from a shared community relay ported from [SpotiFLAC](https://github.com/spotbye/SpotiFLAC) (song.link ISRC → signed Qobuz API → community endpoint). Its hosts stopped resolving for good, and the relay was retired; see ADR-017 and ADR-019 for how that chain worked, and `docs/music-relay-audit.md`.
 
 ## Playlist ingestion
 

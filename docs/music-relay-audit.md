@@ -1,3 +1,9 @@
+> **Retired, December 2026.** The relay this audit describes is gone: its hosts
+> stopped resolving, the Odesli API it depended on answers 401, and upstream
+> rewrote itself without a relay. openMemo removed the relay code and now fetches
+> music from add-ons the user chooses (ADR-030). Kept as the record of how the
+> old chain worked.
+
 # Music relay: audit + independence plan
 
 Audit of every file that touches the lossless music relay, and what it would

@@ -10,13 +10,12 @@ import { MeshConflictModal } from '@/components/MeshConflictModal';
 import { MeshPairingPanel } from '@/components/MeshPairingPanel';
 import { meshApi, type MeshBatch } from '@/lib/api';
 import { ONBOARDING_KEY } from '@/lib/onboarding';
-import { relayTimeLeft } from '@/lib/relayTime';
 import { useInstall, shellBridge } from '@/lib/install';
 import { useAppStore } from '@/stores/appStore';
 import { useIsMobile } from '@/lib/useBreakpoint';
 import { CookiesUpload } from '@/components/CookiesUpload';
 import { useConfirm } from '@/components/ConfirmModal';
-import { systemApi, maintenanceApi, backupApi, settingsApi, memoApi, collectionApi, type AppSettings, type LibraryIntegrity, type MusicRelayStatus, type MusicSource, type TelegramRelayStatus } from '@/lib/api';
+import { systemApi, maintenanceApi, backupApi, settingsApi, memoApi, collectionApi, type AppSettings, type LibraryIntegrity, type MusicSource, type TelegramRelayStatus } from '@/lib/api';
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -555,136 +554,6 @@ function MusicSourcesRows({ profile, save }: { profile: AppSettings | null; save
         </button>
       </div>
     </>
-  );
-}
-
-/** Music relay: the lossless source behind Apple Music and Spotify pulls.
- *
- *  Off by default, because it is a third-party service. While the toggle is off
- *  every relay and music-link route 404s and nothing is sent to the relay at
- *  all — the switch is enforced on the server, not just hidden here.
- *
- *  Switched on, it still needs a session, and the relay only issues one after a
- *  challenge a person completes in a browser. That is the point of the
- *  challenge, so openMemo hands you the link and waits rather than trying to
- *  answer it for you. */
-function MusicRelayRows({ profile, save }: { profile: AppSettings | null; save: (p: Partial<AppSettings>) => void }) {
-  const enabled = profile?.music_relay_enabled ?? false;
-  const [state, setState] = useState<MusicRelayStatus | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const pollRef = useRef<number | null>(null);
-
-  const refresh = () => { settingsApi.musicRelayStatus().then(setState).catch(() => setState(null)); };
-  // Status is readable while off (it answers `enabled: false` and nothing else),
-  // so re-read on the flip to pick up an existing session when switching on.
-  useEffect(() => {
-    refresh();
-    return () => { if (pollRef.current) window.clearInterval(pollRef.current); };
-  }, [enabled]);
-
-  const toggle = () => {
-    if (!profile) return;
-    setMsg('');
-    save({ music_relay_enabled: !profile.music_relay_enabled });
-  };
-
-  const verify = async () => {
-    setBusy(true); setMsg('');
-    try {
-      const { challenge_url } = await settingsApi.musicRelayVerifyStart(window.location.origin);
-      window.open(challenge_url, '_blank', 'noopener');
-      setMsg('Complete the challenge in the tab that opened. This will update when it lands.');
-      // The relay redirects the browser straight back to openMemo, so nothing
-      // notifies this component — poll until the session shows up, and give up
-      // after five minutes rather than spinning forever.
-      const started = Date.now();
-      pollRef.current = window.setInterval(async () => {
-        try {
-          const next = await settingsApi.musicRelayStatus();
-          setState(next);
-          if (next.verified || Date.now() - started > 5 * 60_000) {
-            if (pollRef.current) window.clearInterval(pollRef.current);
-            pollRef.current = null;
-            setBusy(false);
-            setMsg(next.verified ? 'Verified ✓' : 'Gave up waiting. Try again when you have a minute.');
-          }
-        } catch { /* keep waiting */ }
-      }, 3000);
-    } catch (e) {
-      setBusy(false);
-      setMsg(e instanceof Error ? e.message : 'Could not start verification');
-    }
-  };
-
-  const disconnect = async () => {
-    try { setState(await settingsApi.musicRelayDisconnect()); setMsg(''); }
-    catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); }
-  };
-
-  return (
-    <div className="om-setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <div className="om-setting-row-text" style={{ maxWidth: 560, flex: 1 }}>
-          <p>SpotiFLAC relay (retired)</p>
-          <span className="mono">
-            The shared community relay openMemo used to pull Apple Music and Spotify links
-            through. Its servers are gone, so it no longer fetches anything. Music sources above
-            replaces it. You can switch this off.
-          </span>
-        </div>
-        <button type="button" className="om-add-toggle" onClick={toggle} aria-pressed={enabled}>
-          <span className={'om-add-toggle-switch' + (enabled ? ' on' : '')}>
-            <span className="om-add-toggle-knob" />
-          </span>
-        </button>
-      </div>
-
-      {enabled && (
-        <span className="mono" style={{ maxWidth: 560 }}>
-          The relay only answers verified clients, so it needs a challenge you complete in your
-          browser. Nothing is signed up for and no account is involved. The session it hands back
-          lasts about half a day, so expect to do this again the next time you pull a track.
-        </span>
-      )}
-
-      {enabled && state && !state.verified && (
-        <div
-          role="status"
-          style={{
-            border: '1px solid var(--border-warning, #E5C07B)',
-            background: 'var(--bg-warning, rgba(186,117,23,0.08))',
-            borderRadius: 10, padding: '10px 12px', maxWidth: 560,
-          }}
-        >
-          <p style={{ margin: 0, fontWeight: 500, color: 'var(--text-warning, #BA7517)' }}>
-            {state.expired ? 'The music relay session has expired' : 'Apple Music and Spotify pulls are not working'}
-          </p>
-          <span className="mono" style={{ display: 'block', marginTop: 4 }}>
-            Every Apple Music and Spotify download fails until this is verified. Everything else
-            (YouTube, SoundCloud, Instagram, uploads) is unaffected.
-          </span>
-        </div>
-      )}
-
-      {enabled && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          {state?.verified ? (
-            <>
-              <span style={{ color: 'var(--text-success, #1D9E75)', fontWeight: 500 }}>
-                Verified ✓{relayTimeLeft(state.expires_in_seconds) && ` · ${relayTimeLeft(state.expires_in_seconds)}`}
-              </span>
-              <button className="om-btn-secondary" onClick={disconnect}>Disconnect</button>
-            </>
-          ) : (
-            <button className="om-btn-secondary" onClick={verify} disabled={busy}>
-              {busy ? 'Waiting for you…' : 'Verify'}
-            </button>
-          )}
-        </div>
-      )}
-      {enabled && msg && <span className="mono" style={{ fontSize: 11 }}>{msg}</span>}
-    </div>
   );
 }
 
@@ -1897,7 +1766,7 @@ export function SettingsPage() {
       })
       .catch(() => {
         setMaxUploadMb(5120);
-        setProfile({ max_upload_mb: 5120, display_name: '', email: '', avatar_data_url: '', mailing_list_consent: false, auto_download_audio: true, auto_download_video: true, auto_file_by_source: true, auto_file_rules: [], music_quality: '16', music_provider: 'qobuz', chat_model: '', num_ctx: 0, yt_cookies_present: false, bg_image_ext: '', hidden_passcode_set: false, telegram_enabled: false, telegram_poll_minutes: 15, telegram_default_collection: 'Bot Inbox', telegram_force_localize: true, telegram_token_present: false, telegram_user_locked: false, music_relay_enabled: false, music_lossy_fallback: false, music_fetch_available: false, music_lossless_available: false, mesh_enabled: false, mesh_reachable: false, settings_card_layout: {}, install_kind: 'dev', platform: '', ollama_host: '' });
+        setProfile({ max_upload_mb: 5120, display_name: '', email: '', avatar_data_url: '', mailing_list_consent: false, auto_download_audio: true, auto_download_video: true, auto_file_by_source: true, auto_file_rules: [], music_quality: '16', music_provider: 'qobuz', chat_model: '', num_ctx: 0, yt_cookies_present: false, bg_image_ext: '', hidden_passcode_set: false, telegram_enabled: false, telegram_poll_minutes: 15, telegram_default_collection: 'Bot Inbox', telegram_force_localize: true, telegram_token_present: false, telegram_user_locked: false, music_lossy_fallback: false, music_fetch_available: false, music_lossless_available: false, mesh_enabled: false, mesh_reachable: false, settings_card_layout: {}, install_kind: 'dev', platform: '', ollama_host: '' });
       });
   }, []);
 
@@ -2350,7 +2219,6 @@ export function SettingsPage() {
               <div className="om-setting-row" style={{ borderTop: '1px solid var(--border)', marginTop: 8, paddingTop: 8, flexDirection: 'column', alignItems: 'stretch' }}>
                 <InstagramConnectRows />
                 <MusicSourcesRows profile={profile} save={saveProfile} />
-                <MusicRelayRows profile={profile} save={saveProfile} />
               </div>
               <div className="om-setting-row" style={{ borderTop: '1px solid var(--border)', marginTop: 8, paddingTop: 8 }}>
                 <TrashRow />

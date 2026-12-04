@@ -117,11 +117,11 @@ def clean(monkeypatch):
     monkeypatch.setattr(ms, "decoded_ms", _header_ms)
     ms.reset_state()
     set_music_sources([])
-    update_settings({"music_lossy_fallback": False, "music_relay_enabled": False})
+    update_settings({"music_lossy_fallback": False})
     yield
     ms.reset_state()
     set_music_sources([])
-    update_settings({"music_lossy_fallback": False, "music_relay_enabled": False})
+    update_settings({"music_lossy_fallback": False})
 
 
 # --------------------------------------------------------------------------- #

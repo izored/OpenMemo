@@ -1,45 +1,34 @@
-"""Apple Music → lossless FLAC — a second front-end onto the SpotiFLAC chain.
+"""Apple Music links: a URL parser and a reader for Apple's no-auth page JSON.
 
-Apple Music is only a **metadata + URL front-end** here, exactly like Spotify is
-in [spotiflac.py](spotiflac.py). The lossless audio never comes from Apple: an
-Apple track URL is resolved to a universal **ISRC** (via song.link / Deezer),
-and that ISRC anchors the existing **Qobuz** download chain. So this module owns
-only the new half — a URL parser + a reader for Apple's no-auth page JSON — and
-imports the platform-neutral back half from spotiflac verbatim:
+Apple Music is only a **metadata** front-end, exactly like Spotify is in
+[spotiflac.py](spotiflac.py). The audio never comes from Apple: the title,
+artists and length read here are what the user's music sources are matched
+against (core/music_fetch.py).
 
-    Apple URL
-      → music.apple.com page (<script id="serialized-server-data">)   metadata
-      → song.link (Odesli) / Deezer                                   ISRC
-      → [ spotiflac: Qobuz signed API → community endpoint → FLAC ]   audio
+    Apple URL → music.apple.com page (<script id="serialized-server-data">) → metadata
 
-No MusicKit token / developer JWT is involved — the public page serializes the
+No MusicKit token / developer JWT is involved: the public page serializes the
 full tracklist server-side (verified to 67/67 on a 67-track playlist, well past
 Spotify's ~50 embed cap). Very long lists *may* truncate; that is the same
 no-auth tradeoff the Spotify path accepts. Pulling the full list of an
-arbitrarily long playlist would need Apple's authenticated amp-api — out of
+arbitrarily long playlist would need Apple's authenticated amp-api, out of
 scope for this no-auth front-end (see ADR-019).
+
+Until December 2026 this module also downloaded through the SpotiFLAC relay
+(song.link ISRC → Qobuz → community endpoint). That chain was retired when the
+relay's hosts stopped resolving for good.
 """
 from __future__ import annotations
 
 import json
 import re
-import uuid
-from pathlib import Path
 
 import httpx
 
-# The whole back half is reused unchanged — these are platform-neutral despite
-# their Spotify-flavoured names (`_resolve_isrc` feeds any URL to song.link).
 from backend.core.spotiflac import (
     _BROWSER_UA,
     _duration_ms,
-    _community_flac_url,
-    _qobuz_track_match,
-    _resolve_isrc,
-    _tag_flac,
-    DEFAULT_QUALITY,
     SpotiFlacError,
-    VALID_QUALITIES,
 )
 
 # music.apple.com/<store>/<kind>/<slug>/<id>   (+ optional ?i=<trackid>)
@@ -204,7 +193,7 @@ def apple_track_meta(client: httpx.Client, url: str) -> dict:
         meta["album"] = (header.get("title") or "").strip() or None
     if not meta.get("cover"):
         meta["cover"] = _artwork_url(header.get("artwork"))
-    # Round-trip the canonical Apple URL (carries ?i=) so song.link resolves it.
+    # Keep the canonical Apple URL (it carries ?i=), so the track can be read again.
     if not meta.get("apple_url"):
         meta["apple_url"] = url
     return meta
@@ -235,72 +224,3 @@ def apple_collection_meta(client: httpx.Client, kind: str, url: str) -> dict:
 # --------------------------------------------------------------------------- #
 #  Download entry point (neutral back half, identical to the Spotify path)
 # --------------------------------------------------------------------------- #
-def download_apple_track(
-    url: str,
-    dest_dir: Path,
-    quality: str = DEFAULT_QUALITY,
-    title: str | None = None,
-    artist: str | None = None,
-    cover: str | None = None,
-) -> dict:
-    """Download an Apple Music track as FLAC into ``dest_dir``.
-
-    Returns ``{path, type, filename, title, artist, album, cover}``. Blocking —
-    call from a worker thread. Raises SpotiFlacError. The ISRC→Qobuz→FLAC→tag
-    tail is the same code the Spotify path runs (imported from spotiflac).
-    """
-    if not is_apple_track_url(url):
-        raise SpotiFlacError("Not an Apple Music track URL")
-    quality = quality if quality in VALID_QUALITIES else DEFAULT_QUALITY
-
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    file_id = str(uuid.uuid4())
-    album: str | None = None
-
-    with httpx.Client(follow_redirects=True) as client:
-        if not title:
-            meta = apple_track_meta(client, url)
-            title, artist, cover, album = (
-                meta["title"], meta["artist"], meta["cover"], meta.get("album"),
-            )
-
-        isrc = _resolve_isrc(client, url)
-        # Apple's page gives us the album name, and Spotify's embed does not —
-        # so this path can feed the candidate scorer one more signal.
-        match = _qobuz_track_match(client, isrc, title or "", artist, album)
-        if not match:
-            raise SpotiFlacError("No matching lossless track found on Qobuz")
-        qobuz_id, qobuz_album = match
-        album = album or qobuz_album
-        stream_url = _community_flac_url(client, qobuz_id, quality)
-
-        # Stream to disk, sniffing the FLAC magic so a JSON error page never
-        # lands as a ".flac" (same guard as the Spotify path).
-        dest = dest_dir / f"{file_id}.flac"
-        with client.stream("GET", stream_url, headers={"User-Agent": _BROWSER_UA}, timeout=120) as r:
-            r.raise_for_status()
-            first = True
-            with open(dest, "wb") as fh:
-                for chunk in r.iter_bytes(64 * 1024):
-                    if first:
-                        if not chunk.startswith(b"fLaC"):
-                            fh.close()
-                            dest.unlink(missing_ok=True)
-                            raise SpotiFlacError("Provider did not return a FLAC stream")
-                        first = False
-                    fh.write(chunk)
-        if first:
-            dest.unlink(missing_ok=True)
-            raise SpotiFlacError("Empty FLAC stream from provider")
-
-        _tag_flac(client, dest, title, artist, album, cover)
-
-    return {
-        "path": str(dest),
-        "type": "audio",
-        "filename": dest.name,
-        "title": title,
-        "artist": artist,
-        "album": album,
-        "cover": cover,
-    }

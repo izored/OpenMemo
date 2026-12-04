@@ -23,7 +23,8 @@ All notable changes to OpenMemo are documented here.
 
 - 🍎 **An Apple Music track missing from its album page is an error, not track 1.** When the song in a `?i=` link could not be found on the album page, openMemo quietly used the album's first track instead. That track's title and length now steer the music fetch, so it would have fetched a different song.
 
-- 🪦 **The SpotiFLAC relay is marked retired in Settings.** Its servers are gone, so it no longer fetches anything. Music sources replaces it, and you can switch it off.
+### Removed
+- 🪦 **The SpotiFLAC relay is gone, code and all.** Its servers stopped answering in August and are not coming back, so the code that talked to them is removed too: the Music relay card in Settings, its browser verification, the `/session-grant` address nginx forwarded for it, and the Qobuz and song.link lookups behind it, including the Qobuz app credentials it shipped with. Music sources replaces it. If you had the relay switched on, nothing breaks: its old switch and session stay in your settings file, unread, and never reach the app.
 
 ---
 ## [3.23.2] - 2026-10-09

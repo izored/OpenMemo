@@ -24,7 +24,7 @@ const PROVIDER_LABEL: Record<'spotify' | 'apple', string> = {
 };
 
 /**
- * Music page's dedicated "+" surface (SpotiFLAC integration). Same bottom-right
+ * Music page's dedicated "+" surface. Same bottom-right
  * glass panel as the New-Memo panel, so the gesture/feel stays identical — only
  * the contents are music-specific:
  *   · paste any track/playlist link — Spotify / Apple Music resolve to lossless
@@ -58,8 +58,8 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   // A Spotify OR Apple Music link is a lossless (FLAC) source; both share the
   // same probe/ingest contract, only the provider differs.
   //
-  // Both need something that can fetch the track: a music source, the lossy
-  // fallback, or the legacy relay. With none of them those routes 404 on the
+  // Both need something that can fetch the track: a music source that can
+  // download, or the lossy fallback. With neither, those routes 404 on the
   // server, so treat the link as unrecognised rather than probing something
   // that cannot answer, and say why below.
   const lossless = losslessLink(url);
