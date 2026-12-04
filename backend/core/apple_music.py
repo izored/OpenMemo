@@ -32,6 +32,7 @@ import httpx
 # their Spotify-flavoured names (`_resolve_isrc` feeds any URL to song.link).
 from backend.core.spotiflac import (
     _BROWSER_UA,
+    _duration_ms,
     _community_flac_url,
     _qobuz_track_match,
     _resolve_isrc,
@@ -155,6 +156,8 @@ def _track_from_item(item: dict) -> dict:
         "album": album or None,
         "apple_url": cd.get("url"),
         "cover": _artwork_url(item.get("artwork")),
+        # Milliseconds. The music sources match on it, so it rides along.
+        "duration_ms": _duration_ms(item.get("duration")),
     }
 
 

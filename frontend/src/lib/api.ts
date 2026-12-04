@@ -461,6 +461,12 @@ export interface AppSettings {
    *  while off, every relay and music-link route 404s and nothing is sent to
    *  the third-party relay at all. */
   music_relay_enabled: boolean;
+  /** Lossy YouTube Music copy when no lossless source has a track. Off by
+   *  default. The server never lets it replace a FLAC that is on disk. */
+  music_lossy_fallback: boolean;
+  /** Read-only. Whether a Spotify / Apple Music link can be pulled at all: a
+   *  music source is on, the lossy fallback is, or the legacy relay is. */
+  music_fetch_available: boolean;
   /** Mesh (ADR-024): two-way device sync. Gates the whole feature. */
   mesh_enabled: boolean;
   /** Whether the Mesh listener accepts connections from other machines. Off =
@@ -731,6 +737,19 @@ export const settingsApi = {
     }),
   musicRelayDisconnect: () =>
     fetchJSON<MusicRelayStatus>('/settings/music-relay/session', { method: 'DELETE' }),
+  // Lossless music add-ons, in lookup order. Every answer is the redacted view:
+  // an add-on URL can carry a token, so only its host comes back.
+  musicSources: () => fetchJSON<MusicSource[]>('/settings/music-sources'),
+  musicSourceAdd: (url: string) =>
+    fetchJSON<MusicSource>('/settings/music-sources', { method: 'POST', body: JSON.stringify({ url }) }),
+  musicSourceSetEnabled: (id: string, enabled: boolean) =>
+    fetchJSON<MusicSource>(`/settings/music-sources/${encodeURIComponent(id)}`, {
+      method: 'PATCH', body: JSON.stringify({ enabled }),
+    }),
+  musicSourcesReorder: (ids: string[]) =>
+    fetchJSON<MusicSource[]>('/settings/music-sources/order', { method: 'PUT', body: JSON.stringify({ ids }) }),
+  musicSourceRemove: (id: string) =>
+    fetchJSON<{ ok: boolean }>(`/settings/music-sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   // Do the files the database references still exist? Checked hourly in the
   // background; `status: 'incident'` means MORE are missing than at the last
   // check, which is the case worth acting on immediately.
@@ -738,6 +757,18 @@ export const settingsApi = {
   libraryIntegrityCheck: () =>
     fetchJSON<LibraryIntegrity>('/settings/library/integrity/check', { method: 'POST' }),
 };
+
+export interface MusicSource {
+  id: string;
+  /** The add-on's own name, from its manifest. */
+  name: string;
+  /** Host only. The full URL stays on the server. */
+  host: string;
+  enabled: boolean;
+  /** False = the add-on asked not to be used for downloads, so it never is. */
+  downloads: boolean;
+  version: string;
+}
 
 export interface MusicRelayStatus {
   /** Whether the feature is switched on at all. False = everything else here

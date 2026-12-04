@@ -66,6 +66,9 @@ class SettingsPatch(BaseModel):
     # PUT still returns 200, so a Settings toggle would appear to work and do
     # nothing.
     music_relay_enabled: Optional[bool] = None
+    # Lossy YouTube Music copy when no lossless source has a track. Off by
+    # default; never replaces a FLAC on disk (core/music_fetch.py).
+    music_lossy_fallback: Optional[bool] = None
     mesh_enabled: Optional[bool] = None
     mesh_reachable: Optional[bool] = None
     # Settings card arrangement: {"left": [id...], "right": [id...]}. Free-form
@@ -776,3 +779,74 @@ async def music_relay_disconnect():
     from backend.core.music_relay import disconnect
 
     return disconnect()
+
+
+# --- Music sources (core/music_sources.py) ----------------------------------
+# Lossless add-ons the user chose, in lookup order. Every reply is the redacted
+# view: an add-on URL can carry a token in its path or query, so only its host
+# and its manifest's name ever come back over the API.
+
+
+class MusicSourceAdd(BaseModel):
+    url: str
+
+
+class MusicSourcePatch(BaseModel):
+    enabled: Optional[bool] = None
+
+
+class MusicSourceOrder(BaseModel):
+    ids: list[str]
+
+
+@router.get("/music-sources")
+async def music_sources_list():
+    from backend.core.music_sources import list_sources, public_view
+
+    return [public_view(s) for s in list_sources()]
+
+
+@router.post("/music-sources")
+async def music_sources_add(data: MusicSourceAdd):
+    """Read the add-on's manifest, then add it at the end of the list.
+
+    The manifest fetch is blocking network IO, so it runs in a thread: on the
+    event loop it would stall every other request for as long as the add-on
+    takes to answer."""
+    import asyncio
+
+    from backend.core.music_sources import SourceError, add_source
+
+    try:
+        return await asyncio.to_thread(add_source, data.url)
+    except SourceError as e:
+        raise HTTPException(status_code=400, detail=str(e)[:1].upper() + str(e)[1:])
+
+
+@router.patch("/music-sources/{source_id}")
+async def music_sources_patch(source_id: str, data: MusicSourcePatch):
+    from backend.core.music_sources import SourceError, update_source
+
+    try:
+        return update_source(source_id, enabled=data.enabled)
+    except SourceError:
+        raise HTTPException(status_code=404, detail="No such source")
+
+
+@router.put("/music-sources/order")
+async def music_sources_order(data: MusicSourceOrder):
+    from backend.core.music_sources import reorder_sources
+
+    return reorder_sources(data.ids)
+
+
+@router.delete("/music-sources/{source_id}")
+async def music_sources_remove(source_id: str):
+    """Forget the source. Music it already fetched stays where it is."""
+    from backend.core.music_sources import SourceError, remove_source
+
+    try:
+        remove_source(source_id)
+    except SourceError:
+        raise HTTPException(status_code=404, detail="No such source")
+    return {"ok": True}

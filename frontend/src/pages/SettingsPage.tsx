@@ -16,7 +16,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useIsMobile } from '@/lib/useBreakpoint';
 import { CookiesUpload } from '@/components/CookiesUpload';
 import { useConfirm } from '@/components/ConfirmModal';
-import { systemApi, maintenanceApi, backupApi, settingsApi, memoApi, collectionApi, type AppSettings, type LibraryIntegrity, type MusicRelayStatus, type TelegramRelayStatus } from '@/lib/api';
+import { systemApi, maintenanceApi, backupApi, settingsApi, memoApi, collectionApi, type AppSettings, type LibraryIntegrity, type MusicRelayStatus, type MusicSource, type TelegramRelayStatus } from '@/lib/api';
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -402,6 +402,162 @@ function LibraryIntegrityRows() {
 }
 
 
+/** Music sources: where Apple Music and Spotify tracks are fetched from.
+ *
+ *  openMemo ships no music source of its own. You paste the URL of a lossless
+ *  add-on (the BitChord / OpenTune add-on format); every enabled one is asked,
+ *  the best verified FLAC wins and a tie goes to the one higher in the list.
+ *  The list only ever shows each add-on's host: its full URL can carry a token
+ *  and never leaves the server.
+ *
+ *  Below it, the lossy fallback: off by default, and the server refuses to let
+ *  it replace a FLAC that is on disk, whatever this toggle says. */
+function MusicSourcesRows({ profile, save }: { profile: AppSettings | null; save: (p: Partial<AppSettings>) => void }) {
+  const [sources, setSources] = useState<MusicSource[] | null>(null);
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const lossy = profile?.music_lossy_fallback ?? false;
+  const qc = useQueryClient();
+
+  const refresh = () => {
+    settingsApi.musicSources().then(setSources).catch(() => setSources([]));
+    // `music_fetch_available` is worked out on the server from this list, and
+    // the add-music modal reads it from the cached settings query: without this
+    // a source added here would still show the modal's "no source" warning.
+    qc.invalidateQueries({ queryKey: ['settings'] });
+  };
+  useEffect(() => {
+    settingsApi.musicSources().then(setSources).catch(() => setSources([]));
+  }, []);
+
+  const fail = (e: unknown) => setMsg(e instanceof Error ? e.message : 'Something went wrong');
+
+  const add = async () => {
+    if (!url.trim()) { setMsg('Paste an add-on URL first.'); return; }
+    setBusy(true); setMsg('');
+    try {
+      const added = await settingsApi.musicSourceAdd(url.trim());
+      setUrl('');
+      setMsg(added.downloads
+        ? `Added ${added.name}.`
+        : `Added ${added.name}, but it only allows streaming, so openMemo will not download from it.`);
+      refresh();
+    } catch (e) { fail(e); }
+    finally { setBusy(false); }
+  };
+
+  const setEnabled = async (s: MusicSource) => {
+    try { await settingsApi.musicSourceSetEnabled(s.id, !s.enabled); refresh(); } catch (e) { fail(e); }
+  };
+
+  const move = async (index: number, delta: -1 | 1) => {
+    if (!sources) return;
+    const next = [...sources];
+    const [item] = next.splice(index, 1);
+    next.splice(index + delta, 0, item);
+    setSources(next);
+    try { setSources(await settingsApi.musicSourcesReorder(next.map((x) => x.id))); } catch (e) { fail(e); refresh(); }
+  };
+
+  const remove = async (s: MusicSource) => {
+    try { await settingsApi.musicSourceRemove(s.id); setMsg(`Removed ${s.name}. Music it fetched stays.`); refresh(); }
+    catch (e) { fail(e); }
+  };
+
+  return (
+    <>
+      <div className="om-setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+        <div className="om-setting-row-text" style={{ maxWidth: 560 }}>
+          <p>Music sources</p>
+          <span className="mono">
+            Where Apple Music and Spotify tracks are fetched from. Paste the URL of a lossless
+            add-on (the BitChord / OpenTune add-on format). Every source here is asked, the best
+            verified FLAC wins, and a tie goes to the one higher up. A match has to be the same
+            recording, down to its length, and openMemo checks the file is real FLAC before it
+            keeps it. openMemo ships no source of its own.
+          </span>
+        </div>
+
+        {sources && sources.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 560 }}>
+            {sources.map((s, i) => (
+              <div
+                key={s.id}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px',
+                  border: '1px solid var(--border)', borderRadius: 10,
+                  opacity: s.enabled ? 1 : 0.6,
+                }}
+              >
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p style={{ margin: 0, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</p>
+                  <span className="mono" style={{ fontSize: 11 }}>
+                    {s.host}{!s.downloads && ' · streaming only, never used for downloads'}
+                  </span>
+                </div>
+                <button type="button" className="om-btn-secondary" aria-label={`Move ${s.name} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                  <Icon name="chevronDown" size={13} style={{ transform: 'rotate(180deg)' }} />
+                </button>
+                <button type="button" className="om-btn-secondary" aria-label={`Move ${s.name} down`} disabled={i === sources.length - 1} onClick={() => move(i, 1)}>
+                  <Icon name="chevronDown" size={13} />
+                </button>
+                <button type="button" className="om-add-toggle" onClick={() => setEnabled(s)} aria-pressed={s.enabled} aria-label={`${s.enabled ? 'Turn off' : 'Turn on'} ${s.name}`}>
+                  <span className={'om-add-toggle-switch' + (s.enabled ? ' on' : '')}>
+                    <span className="om-add-toggle-knob" />
+                  </span>
+                </button>
+                <button type="button" className="om-btn-secondary" aria-label={`Remove ${s.name}`} onClick={() => remove(s)}>
+                  <Icon name="trash" size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 8, maxWidth: 560 }}>
+          <input
+            className="om-input"
+            style={{ flex: 1 }}
+            placeholder="https://addon.example.com/manifest.json"
+            value={url}
+            onChange={(e) => { setUrl(e.target.value); setMsg(''); }}
+            onKeyDown={(e) => { if (e.key === 'Enter') add(); }}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="button" className="om-btn-secondary" onClick={add} disabled={busy}>
+            {busy ? 'Checking…' : 'Add'}
+          </button>
+        </div>
+        {msg && <span className="mono" style={{ fontSize: 11 }}>{msg}</span>}
+      </div>
+
+      <div className="om-setting-row" style={{ alignItems: 'flex-start', gap: 12 }}>
+        <div className="om-setting-row-text" style={{ maxWidth: 560, flex: 1 }}>
+          <p>Lossy fallback</p>
+          <span className="mono">
+            When no lossless source has a track, save a lossy copy from YouTube Music instead,
+            matched on title, artist and length. Off by default. A FLAC you already have is never
+            replaced by one, and pulling the track again later swaps in FLAC once a source has it.
+          </span>
+        </div>
+        <button
+          type="button"
+          className="om-add-toggle"
+          onClick={() => profile && save({ music_lossy_fallback: !lossy })}
+          aria-pressed={lossy}
+          aria-label="Lossy fallback"
+        >
+          <span className={'om-add-toggle-switch' + (lossy ? ' on' : '')}>
+            <span className="om-add-toggle-knob" />
+          </span>
+        </button>
+      </div>
+    </>
+  );
+}
+
 /** Music relay: the lossless source behind Apple Music and Spotify pulls.
  *
  *  Off by default, because it is a third-party service. While the toggle is off
@@ -470,12 +626,11 @@ function MusicRelayRows({ profile, save }: { profile: AppSettings | null; save: 
     <div className="om-setting-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
         <div className="om-setting-row-text" style={{ maxWidth: 560, flex: 1 }}>
-          <p>Music relay</p>
+          <p>SpotiFLAC relay (retired)</p>
           <span className="mono">
-            Pull Apple Music and Spotify links as lossless FLAC, through a shared community relay
-            run by someone else. Off by default: while it is off, openMemo never contacts the relay
-            and Apple Music and Spotify links are not accepted. Everything else (YouTube,
-            SoundCloud, Instagram, and music files you add yourself) works either way.
+            The shared community relay openMemo used to pull Apple Music and Spotify links
+            through. Its servers are gone, so it no longer fetches anything. Music sources above
+            replaces it. You can switch this off.
           </span>
         </div>
         <button type="button" className="om-add-toggle" onClick={toggle} aria-pressed={enabled}>
@@ -1742,7 +1897,7 @@ export function SettingsPage() {
       })
       .catch(() => {
         setMaxUploadMb(5120);
-        setProfile({ max_upload_mb: 5120, display_name: '', email: '', avatar_data_url: '', mailing_list_consent: false, auto_download_audio: true, auto_download_video: true, auto_file_by_source: true, auto_file_rules: [], music_quality: '16', music_provider: 'qobuz', chat_model: '', num_ctx: 0, yt_cookies_present: false, bg_image_ext: '', hidden_passcode_set: false, telegram_enabled: false, telegram_poll_minutes: 15, telegram_default_collection: 'Bot Inbox', telegram_force_localize: true, telegram_token_present: false, telegram_user_locked: false, music_relay_enabled: false, mesh_enabled: false, mesh_reachable: false, settings_card_layout: {}, install_kind: 'dev', platform: '', ollama_host: '' });
+        setProfile({ max_upload_mb: 5120, display_name: '', email: '', avatar_data_url: '', mailing_list_consent: false, auto_download_audio: true, auto_download_video: true, auto_file_by_source: true, auto_file_rules: [], music_quality: '16', music_provider: 'qobuz', chat_model: '', num_ctx: 0, yt_cookies_present: false, bg_image_ext: '', hidden_passcode_set: false, telegram_enabled: false, telegram_poll_minutes: 15, telegram_default_collection: 'Bot Inbox', telegram_force_localize: true, telegram_token_present: false, telegram_user_locked: false, music_relay_enabled: false, music_lossy_fallback: false, music_fetch_available: false, mesh_enabled: false, mesh_reachable: false, settings_card_layout: {}, install_kind: 'dev', platform: '', ollama_host: '' });
       });
   }, []);
 
@@ -2194,6 +2349,7 @@ export function SettingsPage() {
               </div>
               <div className="om-setting-row" style={{ borderTop: '1px solid var(--border)', marginTop: 8, paddingTop: 8, flexDirection: 'column', alignItems: 'stretch' }}>
                 <InstagramConnectRows />
+                <MusicSourcesRows profile={profile} save={saveProfile} />
                 <MusicRelayRows profile={profile} save={saveProfile} />
               </div>
               <div className="om-setting-row" style={{ borderTop: '1px solid var(--border)', marginTop: 8, paddingTop: 8 }}>

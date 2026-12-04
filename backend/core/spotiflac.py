@@ -162,6 +162,18 @@ def _cover_from_entity(entity: dict) -> str | None:
     return best
 
 
+def _duration_ms(value) -> int:
+    """A track length in milliseconds from the embed, 0 when it is missing or odd.
+
+    The lossless sources match on it (within three seconds), so a wrong value
+    costs a match rather than a wrong file."""
+    try:
+        ms = int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return ms if 0 < ms < 24 * 3600 * 1000 else 0
+
+
 def _track_from_embed_item(item: dict) -> dict:
     """Normalize one embed trackList item → {id,title,artist,spotify_url,cover}."""
     uri = item.get("uri") or ""
@@ -174,6 +186,7 @@ def _track_from_embed_item(item: dict) -> dict:
         "artist": artist,
         "spotify_url": spotify_track_url(tid) if tid else None,
         "cover": _cover_from_entity(item),
+        "duration_ms": _duration_ms(item.get("duration")),
     }
 
 
@@ -190,6 +203,7 @@ def spotify_track_meta(client: httpx.Client, track_id: str) -> dict:
         "artist": artist,
         "spotify_url": spotify_track_url(track_id),
         "cover": _cover_from_entity(entity),
+        "duration_ms": _duration_ms(entity.get("duration")),
     }
 
 

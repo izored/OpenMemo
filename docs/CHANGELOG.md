@@ -7,6 +7,20 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+### Added
+- 🎵 **Music sources: point openMemo at the lossless services you choose.** Apple Music and Spotify links stopped saving music in August. The shared relay openMemo pulled them through went offline, and it is not coming back. Settings → Files → Music sources now takes a list of add-on links, in the same `manifest.json` format the BitChord and OpenTune players use.
+
+  When a track link comes in, every source you switched on is asked at once, and openMemo keeps the best FLAC it can prove is the same recording: same title, same artist, length within three seconds, and not an instrumental, karaoke, remix, slowed or sped-up cut. It reads the first 42 bytes of the file before downloading anything, so a stream that only claims to be lossless is refused. The download lands in a temporary file and only becomes the memo's file once its length checks out, so a dropped connection leaves nothing half-written behind. Sources marked streaming only, encrypted streams, playlist-style streams and plain http media are skipped. An add-on link often carries your own token, so it stays in the settings file on your machine and the app only ever shows its name and host.
+
+  The add-on protocol handling and the matching rules are adapted from OpenTune (GPL-3.0, compatible with openMemo's AGPL-3.0), credited in the source.
+
+- 🎧 **Lossy fallback, off unless you turn it on.** When no lossless source has a track, openMemo can take an M4A copy from YouTube Music instead, held to the same title, artist and length rules. It never replaces a FLAC you already have. If one is on disk, it stays, and the memo stays done.
+
+### Changed
+- 🎵 **Music links work whenever anything can fetch them.** The Apple Music and Spotify add flow used to need the relay. Any switched-on music source or the lossy fallback now does the job. With nothing set up, the add sheet says so and points you to the Upload tab or Settings.
+
+- 🪦 **The SpotiFLAC relay is marked retired in Settings.** Its servers are gone, so it no longer fetches anything. Music sources replaces it, and you can switch it off.
+
 ---
 ## [3.23.2] - 2026-10-09
 

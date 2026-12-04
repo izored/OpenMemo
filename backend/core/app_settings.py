@@ -122,6 +122,12 @@ _DEFAULTS: dict[str, Any] = {
     # makes, so an install that never turns it on never talks to the relay at
     # all. Read through backend/core/music_relay.py, never directly.
     "music_relay_enabled": False,
+    # Last resort for a Spotify / Apple Music track no lossless source has: a
+    # lossy copy from YouTube Music through yt-dlp, matched on title, artist and
+    # duration. Off by default, because the music library is a lossless one and
+    # a lossy file in it should be a decision, not a surprise. It never replaces
+    # a FLAC that is on disk (core/music_fetch.py enforces that, not the UI).
+    "music_lossy_fallback": False,
     # Settings card arrangement, chosen by dragging the cards on the page.
     # {"left": [id, ...], "right": [id, ...]}; {} means never rearranged, and
     # SettingsPage falls back to its own source order.
@@ -192,6 +198,10 @@ def get_settings() -> dict[str, Any]:
     data.pop(_INTEGRITY_KEY, None)
     data.pop(_TG_SUCCESS_KEY, None)
     data.pop(_MUSIC_RELAY_KEY, None)
+    # Add-on URLs can carry a private token in their path or query, so the list
+    # has its own redacted route (GET /api/settings/music-sources) and is never
+    # part of the settings blob.
+    sources = data.pop(_MUSIC_SOURCES_KEY, None) or []
     # Mesh key material. `mesh_secret` is the 32-byte root every Mesh key is
     # derived from, and `mesh_code_words` is the same secret in the form a
     # person can type — either one is enough to join the Mesh and decrypt what
@@ -206,6 +216,15 @@ def get_settings() -> dict[str, Any]:
         "hidden_passcode_set": hidden_passcode_set(),
         "telegram_token_present": telegram_token_present(),
         "telegram_user_locked": telegram_user_locked(),
+        # Whether a Spotify / Apple Music link can be pulled at all: a source is
+        # switched on, the lossy fallback is, or the legacy relay is. Worked out
+        # here from the raw file rather than through core/music_fetch, which
+        # reads these settings itself and would recurse.
+        "music_fetch_available": bool(
+            data.get("music_relay_enabled")
+            or data.get("music_lossy_fallback")
+            or any(isinstance(x, dict) and x.get("enabled", True) for x in sources)
+        ),
         # Not preferences: facts about the install, so the one SPA served by the
         # Mac app, Docker and a dev checkout can stop telling two thirds of its
         # users something false about paths, ports and updates (core/install.py).
@@ -413,6 +432,24 @@ def set_music_relay(record: dict) -> None:
     with _LOCK:
         current = _read()
         current[_MUSIC_RELAY_KEY] = record
+        _write_raw(current)
+
+
+# User-chosen music add-ons (core/music_sources.py), in lookup order. Kept out
+# of _DEFAULTS and stripped from get_settings() like the relay session: a URL
+# here may hold a bearer token, and only the redacted view crosses the API.
+_MUSIC_SOURCES_KEY = "music_sources"
+
+
+def get_music_sources() -> list[dict]:
+    value = _read().get(_MUSIC_SOURCES_KEY)
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def set_music_sources(sources: list[dict]) -> None:
+    with _LOCK:
+        current = _read()
+        current[_MUSIC_SOURCES_KEY] = sources
         _write_raw(current)
 
 

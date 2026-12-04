@@ -48,7 +48,7 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // Read before the link tab needs it: `music_relay_enabled` decides whether a
+  // Read before the link tab needs it: `music_fetch_available` decides whether a
   // Spotify / Apple link is even offered.
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: settingsApi.get });
 
@@ -58,13 +58,14 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   // A Spotify OR Apple Music link is a lossless (FLAC) source; both share the
   // same probe/ingest contract, only the provider differs.
   //
-  // Both go through the music relay, which is off by default — and while it is
-  // off those routes 404 on the server. So treat the link as unrecognised
-  // rather than probing something that cannot answer, and say why below.
+  // Both need something that can fetch the track: a music source, the lossy
+  // fallback, or the legacy relay. With none of them those routes 404 on the
+  // server, so treat the link as unrecognised rather than probing something
+  // that cannot answer, and say why below.
   const lossless = losslessLink(url);
-  const relayOn = settings?.music_relay_enabled ?? false;
-  const losslessBlocked = !!lossless && !relayOn;
-  const provider = relayOn ? (lossless?.provider ?? null) : null;
+  const fetchOn = settings?.music_fetch_available ?? false;
+  const losslessBlocked = !!lossless && !fetchOn;
+  const provider = fetchOn ? (lossless?.provider ?? null) : null;
   const losslessKind = lossless?.kind ?? null;
   const plShape = playlistShape(url);
   const [llProbe, setLlProbe] = useState<LosslessProbe | null>(null);
@@ -269,7 +270,7 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   };
   const footDisabled = busy
     || (tab === 'link' && !url.trim())
-    // Saving an Apple/Spotify link with the relay off would just 404. The pane
+    // Saving an Apple/Spotify link with nothing to fetch it would just 404. The pane
     // says so; the button matches it rather than inviting a failed request.
     || (tab === 'link' && losslessBlocked)
     || (tab === 'playlist' && !plName.trim());
@@ -394,11 +395,11 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
               <div className="om-mm-spotify">
                 <p className="om-mm-hint mono" style={{ color: 'var(--text-warning, #BA7517)' }}>
                   That’s {lossless?.provider === 'apple' ? 'an Apple Music' : 'a Spotify'} link, and
-                  the music relay is off — so openMemo won’t fetch it.
+                  no music source is set up, so openMemo can’t fetch it.
                 </p>
                 <p className="om-mm-hint mono">
-                  Add the file yourself on the Upload tab, or turn the relay on in
-                  Settings → Files → Music relay.
+                  Add the file yourself on the Upload tab, or add a source in
+                  Settings → Files → Music sources.
                 </p>
               </div>
             ) : plShape.isPlaylist ? (
