@@ -7,6 +7,9 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+---
+## [3.24.0] - 2026-12-04
+
 ### Added
 - 🎵 **Music sources: point openMemo at the lossless services you choose.** Apple Music and Spotify links stopped saving music in August. The shared relay openMemo pulled them through went offline, and it is not coming back. Settings → Files → Music sources now takes a list of add-on links, in the same `manifest.json` format the BitChord and OpenTune players use.
 
