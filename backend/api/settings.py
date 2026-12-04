@@ -9,9 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.db.database import get_db
 
-# The music relay is off by default; every route that acts on it 404s until the
-# user turns it on (core/music_relay.py), the same way Mesh gates its surface.
-from backend.core.music_relay import require_enabled as music_relay_enabled
 from backend.core.app_settings import (
     background_present,
     cookies_present,
@@ -65,7 +62,9 @@ class SettingsPatch(BaseModel):
     # a second allowlist, and a key missing from it is dropped silently — the
     # PUT still returns 200, so a Settings toggle would appear to work and do
     # nothing.
-    music_relay_enabled: Optional[bool] = None
+    # Lossy YouTube Music copy when no lossless source has a track. Off by
+    # default; never replaces a FLAC on disk (core/music_fetch.py).
+    music_lossy_fallback: Optional[bool] = None
     mesh_enabled: Optional[bool] = None
     mesh_reachable: Optional[bool] = None
     # Settings card arrangement: {"left": [id...], "right": [id...]}. Free-form
@@ -708,71 +707,72 @@ async def library_integrity_check():
     return result
 
 
-@router.get("/music-relay/status")
-async def music_relay_status():
-    """Whether the lossless music relay session is usable. Never the secret.
-
-    Deliberately NOT behind `require_enabled`: Settings needs to render the
-    relay card while the feature is off, and this answers `enabled: false` with
-    no secret and no outbound call. Every route that *does* something is gated.
-    """
-    from backend.core.music_relay import status
-
-    return status()
+# --- Music sources (core/music_sources.py) ----------------------------------
+# Lossless add-ons the user chose, in lookup order. Every reply is the redacted
+# view: an add-on URL can carry a token in its path or query, so only its host
+# and its manifest's name ever come back over the API.
 
 
-class MusicRelayStart(BaseModel):
-    # openMemo's origin AS THE BROWSER SEES IT. The browser is what gets
-    # redirected back after the challenge, and behind nginx or in Docker that
-    # address is not the one the server sees, so the client supplies it.
-    callback_base: str
+class MusicSourceAdd(BaseModel):
+    url: str
 
 
-@router.post("/music-relay/verify/start", dependencies=[Depends(music_relay_enabled)])
-async def music_relay_verify_start(data: MusicRelayStart):
-    """Get the challenge link for the user to open and complete themselves."""
-    from backend.core.music_relay import RelayNotVerified, start_verification
-
-    try:
-        return start_verification(data.callback_base)
-    except RelayNotVerified as e:
-        raise HTTPException(status_code=502, detail=str(e))
+class MusicSourcePatch(BaseModel):
+    enabled: Optional[bool] = None
 
 
-@router.get("/music-relay/verify/callback", dependencies=[Depends(music_relay_enabled)])
-async def music_relay_verify_callback(state: str = "", grant: str = ""):
-    """Where the relay sends the user's browser once the challenge is done.
+class MusicSourceOrder(BaseModel):
+    ids: list[str]
 
-    This is a page a person lands on, not an API call the app makes, so it
-    answers in HTML and closes itself."""
-    from fastapi.responses import HTMLResponse
 
-    from backend.core.music_relay import RelayNotVerified, complete_verification
+@router.get("/music-sources")
+async def music_sources_list():
+    from backend.core.music_sources import list_sources, public_view
+
+    return [public_view(s) for s in list_sources()]
+
+
+@router.post("/music-sources")
+async def music_sources_add(data: MusicSourceAdd):
+    """Read the add-on's manifest, then add it at the end of the list.
+
+    The manifest fetch is blocking network IO, so it runs in a thread: on the
+    event loop it would stall every other request for as long as the add-on
+    takes to answer."""
+    import asyncio
+
+    from backend.core.music_sources import SourceError, add_source
 
     try:
-        complete_verification(state, grant)
-        headline, detail, ok = "Verified", "Returning to openMemo…", True
-    except RelayNotVerified as e:
-        headline, detail, ok = "Verification failed", str(e), False
-
-    return HTMLResponse(
-        "<!doctype html><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width,initial-scale=1'>"
-        f"<title>{headline}</title>"
-        "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;"
-        "font:15px/1.6 system-ui,sans-serif;background:#0b0b0c;color:#f5f5f5;padding:24px}"
-        "main{text-align:center;max-width:34rem}h1{font-size:22px;margin:0 0 8px;font-weight:500}"
-        "p{margin:0;color:#8a8a8a}</style>"
-        f"<main><h1>{headline}</h1><p>{detail}</p></main>"
-        + ("<script>setTimeout(()=>window.close(),1200)</script>" if ok else ""),
-        status_code=200 if ok else 400,
-    )
+        return await asyncio.to_thread(add_source, data.url)
+    except SourceError as e:
+        raise HTTPException(status_code=400, detail=str(e)[:1].upper() + str(e)[1:])
 
 
-@router.delete("/music-relay/session", dependencies=[Depends(music_relay_enabled)])
-async def music_relay_disconnect():
-    """Forget the stored session. The install id stays, so re-verifying is the
-    same client rather than a new one."""
-    from backend.core.music_relay import disconnect
+@router.patch("/music-sources/{source_id}")
+async def music_sources_patch(source_id: str, data: MusicSourcePatch):
+    from backend.core.music_sources import SourceError, update_source
 
-    return disconnect()
+    try:
+        return update_source(source_id, enabled=data.enabled)
+    except SourceError:
+        raise HTTPException(status_code=404, detail="No such source")
+
+
+@router.put("/music-sources/order")
+async def music_sources_order(data: MusicSourceOrder):
+    from backend.core.music_sources import reorder_sources
+
+    return reorder_sources(data.ids)
+
+
+@router.delete("/music-sources/{source_id}")
+async def music_sources_remove(source_id: str):
+    """Forget the source. Music it already fetched stays where it is."""
+    from backend.core.music_sources import SourceError, remove_source
+
+    try:
+        remove_source(source_id)
+    except SourceError:
+        raise HTTPException(status_code=404, detail="No such source")
+    return {"ok": True}

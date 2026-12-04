@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 # Shares the "openmemo.music" logger with the resolver so a track's whole
-# journey (resolve → community relay status → store/fail) reads as one trail.
+# journey (sources asked → verified → store/fail) reads as one trail.
 log = logging.getLogger("openmemo.music")
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
@@ -30,9 +30,10 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from backend.db.models import Memo, Collection, memo_collections
 from backend.core.security import sanitize_workspace_id, validate_url, FileUploadHandler
-# Apple Music and Spotify links exist only to be pulled through the music relay,
-# so the whole surface 404s while the relay is off (core/music_relay.py).
-from backend.core.music_relay import require_enabled as music_relay_enabled
+# Apple Music and Spotify links exist only to be pulled as music, so the whole
+# surface 404s while nothing can fetch one: no music source that can download
+# and no lossy fallback (core/music_fetch.py).
+from backend.core.music_fetch import require_available as music_fetch_available
 from backend.core.classify import derive_memo_type, derive_audio_kind
 
 router = APIRouter(prefix="/api/ingest", tags=["ingest"])
@@ -1200,9 +1201,9 @@ async def ingest_playlist(
     }
 
 
-# --- Spotify ingestion (SpotiFLAC integration) ---
+# --- Spotify ingestion (metadata from the public embed; audio from music sources) ---
 
-@router.post("/spotify/probe", dependencies=[Depends(music_relay_enabled)])
+@router.post("/spotify/probe", dependencies=[Depends(music_fetch_available)])
 async def probe_spotify_url(data: SpotifyProbe, db: AsyncSession = Depends(get_db)):
     """Preview a Spotify track / album / playlist link without downloading.
 
@@ -1256,18 +1257,18 @@ async def probe_spotify_url(data: SpotifyProbe, db: AsyncSession = Depends(get_d
     }
 
 
-@router.post("/spotify", dependencies=[Depends(music_relay_enabled)])
+@router.post("/spotify", dependencies=[Depends(music_fetch_available)])
 async def ingest_spotify(
     data: SpotifyIngest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Ingest a Spotify track / album / playlist as lossless music (SpotiFLAC).
+    """Ingest a Spotify track / album / playlist as music (core/music_fetch).
 
     A track becomes one music memo; an album/playlist becomes a playlist
     collection plus one music memo per track. Each track's `source_url` is its
     canonical Spotify URL, so the shared localize pipeline (which dispatches
-    Spotify sources to the FLAC resolver) downloads it — per track, all at
+    Spotify sources to the music fetcher) downloads it: per track, all at
     once, or right now when `download` is true.
     """
     import asyncio
@@ -1409,7 +1410,7 @@ async def ingest_spotify(
             title=track["title"],
             audio_artist=track.get("artist"),
             # An album's tracks share the album name; playlist tracks get
-            # theirs later from the Qobuz match during download.
+            # theirs later if the fetch learns it.
             audio_album=probed["title"][:200] if kind == "album" else None,
             source_url=turl,
             source_domain="open.spotify.com",
@@ -1448,16 +1449,16 @@ async def ingest_spotify(
     }
 
 
-# --- Apple Music ingestion (second SpotiFLAC front-end, ADR-019) ---
+# --- Apple Music ingestion (second metadata front-end, ADR-019) ---
 # Apple Music shares the Spotify path's request/response contract exactly (a
 # track/album/playlist URL in, the same preview + ingest shapes out), so it
 # reuses SpotifyProbe/SpotifyIngest and the same lossless settings — only the
-# metadata front-end differs. Audio still comes from Qobuz.
+# metadata front-end differs. Audio comes from the music sources.
 _APPLE_DOMAIN = "music.apple.com"
 _APPLE_FAVICON = None
 
 
-@router.post("/apple/probe", dependencies=[Depends(music_relay_enabled)])
+@router.post("/apple/probe", dependencies=[Depends(music_fetch_available)])
 async def probe_apple_url(data: SpotifyProbe, db: AsyncSession = Depends(get_db)):
     """Preview an Apple Music track / album / playlist link without downloading.
 
@@ -1512,7 +1513,7 @@ async def probe_apple_url(data: SpotifyProbe, db: AsyncSession = Depends(get_db)
     }
 
 
-@router.post("/apple", dependencies=[Depends(music_relay_enabled)])
+@router.post("/apple", dependencies=[Depends(music_fetch_available)])
 async def ingest_apple(
     data: SpotifyIngest,
     background_tasks: BackgroundTasks,
@@ -1523,7 +1524,7 @@ async def ingest_apple(
     Verbatim sibling of /spotify: a track becomes one music memo; an
     album/playlist becomes a playlist collection + one memo per track, each with
     its canonical Apple URL as source_url so localize_memo_task dispatches it to
-    the FLAC resolver (download_apple_track).
+    the music fetcher (core/music_fetch.fetch_track).
     """
     import asyncio
 
@@ -1569,7 +1570,7 @@ async def ingest_apple(
             title=meta["title"],
             audio_artist=meta.get("artist"),
             # Apple's track meta already carries the album (header fallback),
-            # unlike the Spotify embed — set it now rather than wait for Qobuz.
+            # unlike the Spotify embed, so set it now.
             audio_album=(meta.get("album") or None),
             source_url=meta["apple_url"],
             source_domain=_APPLE_DOMAIN,
@@ -1752,8 +1753,9 @@ async def download_playlist_task(
     never aborts the rest; failures stay retryable per memo via Make-it-local.
 
     Tracks that end the pass in `error` get one more pass after a cooldown —
-    the shared Qobuz community endpoint rate-limits bursts (429), so on bigger
-    albums a few tracks routinely fail the first time and succeed minutes later.
+    a music source can rate-limit a burst (429, and it is then held for at
+    least 30 s), so on bigger albums a few tracks can fail the first time and
+    succeed minutes later.
 
     A pause request (Music page) stops the loop at the next track boundary; the
     track in flight finishes, the rest are left for the pause endpoint to reset
@@ -2339,57 +2341,73 @@ async def transcribe_memo_task(memo_id: str):
     await transcript_memo_task(memo_id)
 
 
-async def _localize_spotify_track(memo_id: str, url: str, ws: str):
-    """Background: resolve a Spotify track to lossless FLAC (SpotiFLAC) and
-    re-home it as a local music memo. Status is already 'processing' on entry;
-    this writes done | error. Never raises into the caller."""
+async def _localize_music_track(memo_id: str, url: str, ws: str):
+    """Background: fetch a Spotify / Apple Music track and re-home it as a local
+    music memo. Status is already 'processing' on entry; this writes done | error.
+    Never raises into the caller.
+
+    Which source the audio comes from is decided in core/music_fetch: your
+    lossless sources first, then the lossy fallback if you turned it on. A FLAC already on disk is never replaced by a
+    lossy copy; that case comes back as KeptExistingFlac and the memo stays done.
+    """
     import asyncio
 
     from backend.config import settings as cfg
-    from backend.core.app_settings import get_settings
-    from backend.core.spotiflac import download_spotify_track, SpotiFlacError
+    from backend.core.file_paths import resolve_memo_path
+    from backend.core.music_fetch import KeptExistingFlac, MusicFetchError, fetch_track
 
-    quality = str(get_settings().get("music_quality", "24"))
     dest_dir = Path(cfg.FILES_DIR) / ws
 
     async with AsyncSessionLocal() as db:
         memo = await db.get(Memo, memo_id)
-        # Pass known title/artist so the resolver can skip the embed lookup,
-        # and the cover URL so it gets embedded into the FLAC's tags.
         title = memo.title if memo else None
         artist = memo.audio_artist if memo else None
         cover = memo.thumbnail_path if memo else None
+        current_file = memo.file_path if memo else None
         if cover and not cover.startswith("http"):
             cover = None  # already cached locally — tagging wants the source URL
 
+    async def _finish(status: str | None, error: str | None) -> None:
+        async with AsyncSessionLocal() as db:
+            memo = await db.get(Memo, memo_id)
+            if memo:
+                memo.localize_status = status
+                memo.localize_error = error[:300] if error else None
+                memo.updated_at = datetime.utcnow()
+                await db.commit()
+
     try:
         result = await asyncio.to_thread(
-            download_spotify_track, url, dest_dir, quality, title, artist, cover
+            fetch_track, url, dest_dir,
+            title=title, artist=artist, cover=cover, current_file=current_file,
         )
-    except SpotiFlacError as e:
-        log.warning("spotify localize failed memo=%s: %s", memo_id, e)
-        async with AsyncSessionLocal() as db:
-            memo = await db.get(Memo, memo_id)
-            if memo:
-                memo.localize_status = "error"
-                memo.localize_error = str(e)[:300]
-                memo.updated_at = datetime.utcnow()
-                await db.commit()
+    except KeptExistingFlac as e:
+        log.info("music localize memo=%s: %s", memo_id, e)
+        await _finish("done", None)
+        return
+    except MusicFetchError as e:
+        log.warning("music localize failed memo=%s: %s", memo_id, e)
+        await _finish("error", str(e))
         return
     except Exception as e:
-        log.exception("spotify localize crashed memo=%s: %s", memo_id, e)
-        async with AsyncSessionLocal() as db:
-            memo = await db.get(Memo, memo_id)
-            if memo:
-                memo.localize_status = "error"
-                memo.localize_error = str(e)[:300]
-                memo.updated_at = datetime.utcnow()
-                await db.commit()
+        log.exception("music localize crashed memo=%s: %s", memo_id, e)
+        await _finish("error", str(e))
         return
 
     async with AsyncSessionLocal() as db:
         memo = await db.get(Memo, memo_id)
         if not memo:
+            Path(result["path"]).unlink(missing_ok=True)
+            return
+        # A localize and a re-pull of the same memo are different job kinds, so
+        # both can run at once. If the other one put a file on the memo while
+        # this fetch ran, the first file stays: the FLAC guard in fetch_track
+        # only saw the memo as it was when this job started.
+        now_on_memo = resolve_memo_path(memo.file_path) if memo.file_path else None
+        if memo.file_path != current_file and now_on_memo is not None and now_on_memo.exists():
+            log.info("music localize memo=%s: another job already set a file, dropping %s",
+                     memo_id, result.get("label"))
+            Path(result["path"]).unlink(missing_ok=True)
             return
         memo.file_path = result["path"]
         memo.type = "audio"
@@ -2398,7 +2416,7 @@ async def _localize_spotify_track(memo_id: str, url: str, ws: str):
             memo.audio_artist = result["artist"][:200]
         if result.get("album") and not memo.audio_album:
             memo.audio_album = result["album"][:200]
-        # Keep the Spotify cover as the thumbnail when none is set yet; the
+        # Keep the platform cover as the thumbnail when none is set yet; the
         # caller schedules cache_thumbnail to re-home it locally.
         if result.get("cover") and not memo.thumbnail_path:
             memo.thumbnail_path = result["cover"]
@@ -2406,75 +2424,14 @@ async def _localize_spotify_track(memo_id: str, url: str, ws: str):
         memo.localize_error = None
         memo.updated_at = datetime.utcnow()
         await db.commit()
+    log.info("music localize memo=%s: %s", memo_id, result.get("label"))
 
 
-async def _localize_apple_track(memo_id: str, url: str, ws: str):
-    """Background: resolve an Apple Music track to lossless FLAC and re-home it.
-
-    Verbatim sibling of _localize_spotify_track — only the resolver differs
-    (download_apple_track). Status is 'processing' on entry; writes done | error.
-    Never raises into the caller.
-    """
-    import asyncio
-
-    from backend.config import settings as cfg
-    from backend.core.app_settings import get_settings
-    from backend.core.apple_music import download_apple_track
-    from backend.core.spotiflac import SpotiFlacError
-
-    quality = str(get_settings().get("music_quality", "24"))
-    dest_dir = Path(cfg.FILES_DIR) / ws
-
-    async with AsyncSessionLocal() as db:
-        memo = await db.get(Memo, memo_id)
-        title = memo.title if memo else None
-        artist = memo.audio_artist if memo else None
-        cover = memo.thumbnail_path if memo else None
-        if cover and not cover.startswith("http"):
-            cover = None  # already cached locally — tagging wants the source URL
-
-    try:
-        result = await asyncio.to_thread(
-            download_apple_track, url, dest_dir, quality, title, artist, cover
-        )
-    except SpotiFlacError as e:
-        log.warning("apple localize failed memo=%s: %s", memo_id, e)
-        async with AsyncSessionLocal() as db:
-            memo = await db.get(Memo, memo_id)
-            if memo:
-                memo.localize_status = "error"
-                memo.localize_error = str(e)[:300]
-                memo.updated_at = datetime.utcnow()
-                await db.commit()
-        return
-    except Exception as e:
-        log.exception("apple localize crashed memo=%s: %s", memo_id, e)
-        async with AsyncSessionLocal() as db:
-            memo = await db.get(Memo, memo_id)
-            if memo:
-                memo.localize_status = "error"
-                memo.localize_error = str(e)[:300]
-                memo.updated_at = datetime.utcnow()
-                await db.commit()
-        return
-
-    async with AsyncSessionLocal() as db:
-        memo = await db.get(Memo, memo_id)
-        if not memo:
-            return
-        memo.file_path = result["path"]
-        memo.type = "audio"
-        memo.audio_kind = "music"
-        if result.get("artist") and not memo.audio_artist:
-            memo.audio_artist = result["artist"][:200]
-        if result.get("album") and not memo.audio_album:
-            memo.audio_album = result["album"][:200]
-        if result.get("cover") and not memo.thumbnail_path:
-            memo.thumbnail_path = result["cover"]
-        memo.localize_status = "done"
-        memo.localize_error = None
-        memo.updated_at = datetime.utcnow()
-        await db.commit()
+# The two platform entry points used to be verbatim copies of each other with a
+# different resolver. The resolver choice now lives in core/music_fetch, so both
+# names point at the one implementation (kept for anything that imports them).
+_localize_spotify_track = _localize_music_track
+_localize_apple_track = _localize_music_track
 
 
 async def localize_memo_task(memo_id: str, mode: str, quality: int | None = None):
@@ -2484,8 +2441,8 @@ async def localize_memo_task(memo_id: str, mode: str, quality: int | None = None
     default setting is no cap at all: a kept copy is an archive copy.
     Status flows pending → processing → done | error on memo.localize_status.
 
-    Spotify track sources take a different route entirely (no yt-dlp): the
-    SpotiFLAC integration resolves a lossless FLAC. Dispatching here means
+    Spotify and Apple Music track sources take a different route entirely:
+    core/music_fetch asks the music sources, then the opt-in lossy fallback. Dispatching here means
     every entry point — the per-track chip, a playlist's "download all", and
     the playlist auto-download pass — handles Spotify with zero extra wiring.
     """
@@ -2507,12 +2464,8 @@ async def localize_memo_task(memo_id: str, mode: str, quality: int | None = None
         memo.localize_error = None  # clear any stale failure from a prior attempt
         await db.commit()
 
-    if is_spotify_track_url(url):
-        await _localize_spotify_track(memo_id, url, ws)
-        return
-
-    if is_apple_track_url(url):
-        await _localize_apple_track(memo_id, url, ws)
+    if is_spotify_track_url(url) or is_apple_track_url(url):
+        await _localize_music_track(memo_id, url, ws)
         return
 
     # None = follow the user's Settings preference, resolved here rather than

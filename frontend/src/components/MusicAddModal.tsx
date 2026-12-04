@@ -24,7 +24,7 @@ const PROVIDER_LABEL: Record<'spotify' | 'apple', string> = {
 };
 
 /**
- * Music page's dedicated "+" surface (SpotiFLAC integration). Same bottom-right
+ * Music page's dedicated "+" surface. Same bottom-right
  * glass panel as the New-Memo panel, so the gesture/feel stays identical — only
  * the contents are music-specific:
  *   · paste any track/playlist link — Spotify / Apple Music resolve to lossless
@@ -48,7 +48,7 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  // Read before the link tab needs it: `music_relay_enabled` decides whether a
+  // Read before the link tab needs it: `music_fetch_available` decides whether a
   // Spotify / Apple link is even offered.
   const { data: settings } = useQuery({ queryKey: ['settings'], queryFn: settingsApi.get });
 
@@ -58,13 +58,17 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   // A Spotify OR Apple Music link is a lossless (FLAC) source; both share the
   // same probe/ingest contract, only the provider differs.
   //
-  // Both go through the music relay, which is off by default — and while it is
-  // off those routes 404 on the server. So treat the link as unrecognised
-  // rather than probing something that cannot answer, and say why below.
+  // Both need something that can fetch the track: a music source that can
+  // download, or the lossy fallback. With neither, those routes 404 on the
+  // server, so treat the link as unrecognised rather than probing something
+  // that cannot answer, and say why below.
   const lossless = losslessLink(url);
-  const relayOn = settings?.music_relay_enabled ?? false;
-  const losslessBlocked = !!lossless && !relayOn;
-  const provider = relayOn ? (lossless?.provider ?? null) : null;
+  const fetchOn = settings?.music_fetch_available ?? false;
+  // Lossy-only when the fallback is the one thing that can fetch: say M4A, not FLAC.
+  const losslessOn = settings?.music_lossless_available ?? false;
+  const fetchFormat = losslessOn ? 'lossless FLAC' : 'lossy M4A';
+  const losslessBlocked = !!lossless && !fetchOn;
+  const provider = fetchOn ? (lossless?.provider ?? null) : null;
   const losslessKind = lossless?.kind ?? null;
   const plShape = playlistShape(url);
   const [llProbe, setLlProbe] = useState<LosslessProbe | null>(null);
@@ -269,7 +273,7 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
   };
   const footDisabled = busy
     || (tab === 'link' && !url.trim())
-    // Saving an Apple/Spotify link with the relay off would just 404. The pane
+    // Saving an Apple/Spotify link with nothing to fetch it would just 404. The pane
     // says so; the button matches it rather than inviting a failed request.
     || (tab === 'link' && losslessBlocked)
     || (tab === 'playlist' && !plName.trim());
@@ -324,7 +328,12 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
               </button>
             </div>
             <p className="om-mm-provider mono">
-              <Icon name="info" size={11} /> Lossless via Qobuz — hi-res when available, CD otherwise.
+              <Icon name="info" size={11} />{' '}
+              {losslessOn
+                ? 'Lossless from your music sources: hi-res when one has it, CD quality otherwise.'
+                : fetchOn
+                  ? 'No lossless source is set up, so tracks come as lossy M4A from YouTube Music.'
+                  : 'No music source is set up yet. Add one in Settings → Files → Music sources.'}
             </p>
           </div>
         )}
@@ -356,14 +365,14 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
                 value={url}
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="Spotify, Apple Music, YouTube…"
-                onKeyDown={(e) => e.key === 'Enter' && saveLink()}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !footDisabled) saveLink(); }}
               />
             </div>
 
             {provider ? (
               <div className="om-mm-spotify">
                 <span className="om-mm-badge">
-                  <Icon name="sparkles" size={11} /> {PROVIDER_LABEL[provider]} → lossless FLAC
+                  <Icon name="sparkles" size={11} /> {PROVIDER_LABEL[provider]} → {fetchFormat}
                 </span>
                 {llProbing && !llProbe ? (
                   <p className="om-mm-hint mono">Reading {PROVIDER_LABEL[provider]} link…</p>
@@ -394,11 +403,11 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
               <div className="om-mm-spotify">
                 <p className="om-mm-hint mono" style={{ color: 'var(--text-warning, #BA7517)' }}>
                   That’s {lossless?.provider === 'apple' ? 'an Apple Music' : 'a Spotify'} link, and
-                  the music relay is off — so openMemo won’t fetch it.
+                  no music source is set up, so openMemo can’t fetch it.
                 </p>
                 <p className="om-mm-hint mono">
-                  Add the file yourself on the Upload tab, or turn the relay on in
-                  Settings → Files → Music relay.
+                  Add the file yourself on the Upload tab, or add a source in
+                  Settings → Files → Music sources.
                 </p>
               </div>
             ) : plShape.isPlaylist ? (
@@ -411,7 +420,10 @@ export function MusicAddModal({ embedded = false }: { embedded?: boolean } = {})
               </>
             ) : (
               <p className="om-mm-hint mono">
-                Spotify &amp; Apple Music links download as lossless FLAC. Other links (YouTube, SoundCloud…) are saved as songs — audio downloads right here in your library.
+                {fetchOn
+                  ? `Spotify & Apple Music links download as ${fetchFormat}.`
+                  : 'Spotify & Apple Music links need a music source in Settings.'}{' '}
+                Other links (YouTube, SoundCloud…) are saved as songs, and the audio downloads right here in your library.
               </p>
             )}
           </div>

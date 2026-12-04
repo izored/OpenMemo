@@ -7,6 +7,25 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+### Added
+- 🎵 **Music sources: point openMemo at the lossless services you choose.** Apple Music and Spotify links stopped saving music in August. The shared relay openMemo pulled them through went offline, and it is not coming back. Settings → Files → Music sources now takes a list of add-on links, in the same `manifest.json` format the BitChord and OpenTune players use.
+
+  When a track link comes in, every source you switched on is asked at once, and openMemo keeps the best FLAC it can prove is the same recording: same title, same artist, length within three seconds, and not an instrumental, karaoke, remix, slowed or sped-up cut. Guests, accents and remaster notes count however each catalogue spells them, so "Peaches (feat. Daniel Caesar & Giveon)" by three artists on Spotify still finds "Peaches" by Justin Bieber, and "GIVĒON" is "Giveon". It reads the first 42 bytes of the file before downloading anything, so a stream that only claims to be lossless is refused. If a source only has its hi-res master as a stream it cannot keep, it is asked once more for CD quality.
+
+  The download lands in a temporary file. It only becomes the memo's file once every byte the server promised has arrived and the whole file decodes to the song's length, so a dropped connection or a file cut short leaves nothing half-written behind. A FLAC you already have is only ever replaced by a better one, never by the same quality again or by a lower resolution. Sources marked streaming only, encrypted streams, playlist-style streams and plain http media are skipped, and a streaming-only source does not count as something that can fetch. An add-on link often carries your own token, so it stays in the settings file on your machine and the app only ever shows its name and host. Plain http works for an add-on on your own network, including `host.docker.internal` and names like `nas.local`.
+
+  The add-on protocol handling and the matching rules are adapted from OpenTune (GPL-3.0, compatible with openMemo's AGPL-3.0), credited in the source.
+
+- 🎧 **Lossy fallback, off unless you turn it on.** When no lossless source has a track, openMemo can take an M4A copy from YouTube Music instead, held to the same title, artist and length rules. It never replaces a FLAC you already have. If one is on disk, it stays, and the memo stays done.
+
+### Changed
+- 🎵 **Music links work whenever anything can fetch them.** The Apple Music and Spotify add flow used to need the relay. Any switched-on music source or the lossy fallback now does the job, and the add sheet says which you will get: lossless FLAC, or lossy M4A when the fallback is all there is. With nothing set up, it says so and points you to the Upload tab or Settings. It also stopped mentioning Qobuz, which openMemo no longer uses.
+
+- 🍎 **An Apple Music track missing from its album page is an error, not track 1.** When the song in a `?i=` link could not be found on the album page, openMemo quietly used the album's first track instead. That track's title and length now steer the music fetch, so it would have fetched a different song.
+
+### Removed
+- 🪦 **The SpotiFLAC relay is gone, code and all.** Its servers stopped answering in August and are not coming back, so the code that talked to them is removed too: the Music relay card in Settings, its browser verification, the `/session-grant` address nginx forwarded for it, and the Qobuz and song.link lookups behind it, including the Qobuz app credentials it shipped with. Music sources replaces it. If you had the relay switched on, nothing breaks: its old switch and session stay in your settings file, unread, and never reach the app.
+
 ---
 ## [3.23.2] - 2026-10-09
 

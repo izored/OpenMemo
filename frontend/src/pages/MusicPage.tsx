@@ -1290,7 +1290,7 @@ export function MusicPage() {
     <div className="om-bbar-page">
     {confirmModal}
     <div className="om-music">
-      {/* Same header as every page; the Music page's own add-modal (SpotiFLAC,
+      {/* Same header as every page; the Music page's own add-modal (music links,
           uploads, playlists) opens from this action and the bottom-bar island. */}
       <PageHeader eyebrow="Music library" title="Music" sub="Every song you saved, ready to play.">
         {/* The hero pin shortcut surfaces when the dashed placeholder can't —

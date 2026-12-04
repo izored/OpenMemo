@@ -45,7 +45,7 @@ export interface Memo {
   audio_kind?: 'voice' | 'music' | null;
   /** Artist from an uploaded music file's tags (ID3/Vorbis/…), when present. */
   audio_artist?: string | null;
-  /** Album name (music only) — Qobuz match on SpotiFLAC downloads, or the
+  /** Album name (music only), from the platform's metadata on music-link downloads, or the
    *  source album's name at ingest. */
   audio_album?: string | null;
   sort_order?: number;

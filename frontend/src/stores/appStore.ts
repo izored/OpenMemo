@@ -139,7 +139,7 @@ interface AppState {
   addMemoBusy: boolean;
   setAddMemoBusy: (busy: boolean) => void;
 
-  // Music add-modal (Music page + button — SpotiFLAC, uploads, playlists)
+  // Music add-modal (Music page + button: music links, uploads, playlists)
   musicModalOpen: boolean;
   setMusicModalOpen: (open: boolean) => void;
 

@@ -2568,7 +2568,7 @@ input, textarea { font: inherit; color: inherit; }
 .om-url-input input { flex: 1; background: none; border: 0; outline: none; font-size: 14px; }
 .om-paste-btn { font-size: 11px; color: var(--text-3); padding: 4px 8px; border-radius: 6px; background: var(--surface-3); }
 
-/* ── Music add-panel (Music page "+", SpotiFLAC) ───────────────────────────
+/* ── Music add-panel (Music page "+", music links) ───────────────────────────
    Reuses the New-Memo glass panel (.om-add-panel) so the slide-in gesture is
    identical; a touch wider to fit the Spotify preview + quality controls. */
 /* Fixed height sized for the tallest state (link tab + Spotify preview), so

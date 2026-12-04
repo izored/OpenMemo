@@ -352,39 +352,30 @@ see the panel.  They have their own appropriate actions:
 
 No memo type is a dead end.
 
-## The music relay (Apple Music and Spotify)
+## Music links (Apple Music and Spotify)
 
-Those two are not yt-dlp jobs. A link resolves to a track, the track resolves to
-an ISRC, and the lossless FLAC comes from a shared community relay ported from
-[spotbye/SpotiFLAC](https://github.com/spotbye/SpotiFLAC) in
-`backend/core/spotiflac.py`. No account, no Spotify token.
+Those two are not yt-dlp jobs. A link gives the track's identity (title, artists,
+length) from the platform's public page, and the audio comes from **music
+sources you add yourself**: Settings → Files → Music sources takes add-on links
+in BitChord's open protocol. openMemo ships none. `backend/core/music_fetch.py`
+decides the order, `backend/core/music_sources.py` talks to the add-ons.
 
-**It is off by default.** The relay is run by someone else, so openMemo does not
-use it until you say so: Settings → Files → Music relay. While it is off, every
-relay route and both music-link routes answer 404 and the download path refuses
-before it builds a request, so nothing is sent to the relay at all — not even a
-request that gets turned away. The switch is enforced on the server, so a
-background job pulling a saved Spotify link hits the same gate. Music you add
-yourself, and every other source, work regardless.
+**With nothing set up, nothing is sent anywhere.** Both music-link routes answer
+404 and the add sheet says no source is set up. A source marked streaming only
+does not count. Music you add yourself, and every other source, work regardless.
 
-Once it is on: since August 2026 the relay only answers **verified** clients. A verification is
-a challenge you complete in a browser: Settings → Files → Music relay → Verify
-opens it, you finish it, the relay sends your browser back to openMemo, and
-openMemo trades the grant for a session it stores locally. After that every
-request is signed with the session secret, which never leaves the machine and is
-never returned by openMemo's own API.
+Each source has to prove the file is the same recording and a real, whole FLAC
+before it becomes the memo's file; see `docs/music-library.md`. A FLAC already
+on disk is only ever replaced by a better one.
 
-Without a session, Apple Music and Spotify pulls fail with a message saying to
-verify. Nothing else is affected.
+**Lossy fallback.** Off by default. Turned on, a track no source has comes as an
+M4A from YouTube Music through yt-dlp, matched on the same rules, and never in
+place of a FLAC on disk.
 
-### When it breaks again
+An add-on link can carry your own token in its path or query. It is stored whole
+in the settings file on this machine, so every request can carry it, and the API
+only ever returns its name and host.
 
-The relay's hostnames and its verification endpoint are AES-256-GCM encrypted in
-upstream's binary, and they rotate. In August 2026 they moved from `-foss` to
-`-oss`, which surfaced as a DNS error on every music download.
+The shared SpotiFLAC relay this replaced was retired in December 2026 after its
+hosts stopped resolving for good (ADR-030).
 
-To re-derive them, take `backend/community_endpoints.go` from upstream: the key
-is SHA-256 over the concatenated `communityURLSeedParts`, the AAD is
-`communityURLAAD`, and each endpoint is a nonce / ciphertext / tag triple.
-`backend/community_session.go` carries the bootstrap, exchange and signing
-scheme, which `backend/core/music_relay.py` mirrors.

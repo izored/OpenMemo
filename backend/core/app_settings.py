@@ -117,11 +117,12 @@ _DEFAULTS: dict[str, Any] = {
     # a protocol that rejects anyone without the 12-word root, but opening it is
     # still the user's decision to make knowingly.
     "mesh_reachable": False,
-    # The lossless music relay (Apple Music + Spotify → FLAC). Off by default
-    # and gating every route, background task and outbound call the feature
-    # makes, so an install that never turns it on never talks to the relay at
-    # all. Read through backend/core/music_relay.py, never directly.
-    "music_relay_enabled": False,
+    # Last resort for a Spotify / Apple Music track no lossless source has: a
+    # lossy copy from YouTube Music through yt-dlp, matched on title, artist and
+    # duration. Off by default, because the music library is a lossless one and
+    # a lossy file in it should be a decision, not a surprise. It never replaces
+    # a FLAC that is on disk (core/music_fetch.py enforces that, not the UI).
+    "music_lossy_fallback": False,
     # Settings card arrangement, chosen by dragging the cards on the page.
     # {"left": [id, ...], "right": [id, ...]}; {} means never rearranged, and
     # SettingsPage falls back to its own source order.
@@ -191,7 +192,19 @@ def get_settings() -> dict[str, Any]:
     data.pop(_CANARY_KEY, None)
     data.pop(_INTEGRITY_KEY, None)
     data.pop(_TG_SUCCESS_KEY, None)
+    # The retired SpotiFLAC relay's session (it held a signing secret) and its
+    # switch. Nothing reads either any more; an install that had them keeps
+    # them on disk, and they never reach the API.
     data.pop(_MUSIC_RELAY_KEY, None)
+    data.pop("music_relay_enabled", None)
+    # Add-on URLs can carry a private token in their path or query, so the list
+    # has its own redacted route (GET /api/settings/music-sources) and is never
+    # part of the settings blob.
+    sources = data.pop(_MUSIC_SOURCES_KEY, None) or []
+    lossless_ok = any(
+        isinstance(x, dict) and x.get("url") and x.get("enabled", True) and x.get("downloads", True)
+        for x in (sources if isinstance(sources, list) else [])
+    )
     # Mesh key material. `mesh_secret` is the 32-byte root every Mesh key is
     # derived from, and `mesh_code_words` is the same secret in the form a
     # person can type — either one is enough to join the Mesh and decrypt what
@@ -206,6 +219,13 @@ def get_settings() -> dict[str, Any]:
         "hidden_passcode_set": hidden_passcode_set(),
         "telegram_token_present": telegram_token_present(),
         "telegram_user_locked": telegram_user_locked(),
+        # Whether a Spotify / Apple Music link can be pulled at all, and whether
+        # losslessly: a source that is switched on and allows downloads, or
+        # (lossy only) the fallback. Worked out here from the
+        # raw file rather than through core/music_fetch, which reads these
+        # settings itself and would recurse. Same rule as music_sources.can_download.
+        "music_lossless_available": lossless_ok,
+        "music_fetch_available": bool(lossless_ok or data.get("music_lossy_fallback")),
         # Not preferences: facts about the install, so the one SPA served by the
         # Mac app, Docker and a dev checkout can stop telling two thirds of its
         # users something false about paths, ports and updates (core/install.py).
@@ -397,23 +417,46 @@ def set_telegram_last_success(iso: str) -> None:
         _write_raw(current)
 
 
-# Verified session for the lossless music relay (core/music_relay.py). Holds a
-# SECRET, so it is kept out of _DEFAULTS and stripped from get_settings() the
-# same way the hidden-section passcode and the Telegram token are: the API only
-# ever exposes whether a session exists and when it expires.
+# Where the retired SpotiFLAC relay kept its verified session, which held a
+# signing secret. Still stripped from get_settings() for installs that have one.
 _MUSIC_RELAY_KEY = "music_relay"
 
 
-def get_music_relay() -> dict | None:
-    value = _read().get(_MUSIC_RELAY_KEY)
-    return value if isinstance(value, dict) else None
+# User-chosen music add-ons (core/music_sources.py), in lookup order. Kept out
+# of _DEFAULTS and stripped from get_settings() like the relay session: a URL
+# here may hold a bearer token, and only the redacted view crosses the API.
+_MUSIC_SOURCES_KEY = "music_sources"
 
 
-def set_music_relay(record: dict) -> None:
+def get_music_sources() -> list[dict]:
+    value = _read().get(_MUSIC_SOURCES_KEY)
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def set_music_sources(sources: list[dict]) -> None:
     with _LOCK:
         current = _read()
-        current[_MUSIC_RELAY_KEY] = record
+        current[_MUSIC_SOURCES_KEY] = sources
         _write_raw(current)
+
+
+def mutate_music_sources(fn):
+    """Read, change and write the source list as one step under the settings lock.
+
+    `fn` gets the list, changes it in place and may return a value, which is
+    passed back. If it raises, nothing is written. Two edits at once (an add
+    still reading its manifest while you switch another source off) used to
+    write back each other's stale copy; this is the only way the list changes.
+    `fn` must not call anything that takes the lock itself.
+    """
+    with _LOCK:
+        current = _read()
+        value = current.get(_MUSIC_SOURCES_KEY)
+        sources = [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+        out = fn(sources)
+        current[_MUSIC_SOURCES_KEY] = sources
+        _write_raw(current)
+        return out
 
 
 
