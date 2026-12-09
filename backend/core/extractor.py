@@ -1183,6 +1183,37 @@ def _instagram_titles(text: dict, fallback: str = "Instagram post") -> dict:
     }
 
 
+def _instagram_from_info(info: dict, url: str, domain: str, tier: str) -> dict:
+    """A memo dict from a normalized media record (`core.instagram._normalize`).
+
+    One shape for every tier that reads Instagram's own media record, whether
+    it came from the media-info API or out of the rendered page: a carousel is
+    a gallery whose clip slides carry `video_url` (what `cache_gallery_clips`
+    downloads), a lone clip is a video memo, anything else a photo."""
+    caption = info.get("caption") or ""
+    base = {
+        "title": info.get("title") or "Instagram post",
+        "description": caption[:500],
+        "content_text": caption,
+        "source_url": canonical_source_url(url),
+        "source_domain": domain,
+        "source_favicon": None,
+        "resolve_tier": tier,
+        # Signed CDN URLs expire (oe=) — ingest.cache_thumbnail localizes the
+        # thumbnail right after save so the memo survives the post's deletion.
+        "thumbnail_path": info.get("thumbnail") or "",
+    }
+    if info.get("media_type") == "carousel":
+        base["gallery"] = info.get("gallery")
+        base["type"] = "image"
+    elif info.get("media_type") == "video":
+        base["video_description"] = caption
+        base["type"] = "video"
+    else:
+        base["type"] = "image"
+    return base
+
+
 async def _instagram_resolve(url: str, domain: str) -> dict:
     """Resolve any Instagram post (photo / carousel / video) to a memo dict.
 
@@ -1213,28 +1244,7 @@ async def _instagram_resolve(url: str, domain: str) -> dict:
         info = await fetch_media_info(url, cookies_path=cookies)
         tier = IG_TIER_API_COOKIE
     if info is not None:
-        caption = info.get("caption") or ""
-        base = {
-            "title": info.get("title") or "Instagram post",
-            "description": caption[:500],
-            "content_text": caption,
-            "source_url": canonical_source_url(url),
-            "source_domain": domain,
-            "source_favicon": fav,
-            "resolve_tier": tier,
-            # Signed CDN URLs expire (oe=) — ingest.cache_thumbnail localizes the
-            # thumbnail right after save so the memo survives the post's deletion.
-            "thumbnail_path": info.get("thumbnail") or "",
-        }
-        if info.get("media_type") == "carousel":
-            base["gallery"] = info.get("gallery")
-            base["type"] = "image"
-        elif info.get("media_type") == "video":
-            base["video_description"] = caption
-            base["type"] = "video"
-        else:
-            base["type"] = "image"
-        return base
+        return _instagram_from_info(info, url, domain, tier)
 
     # Tier 3 — gallery-dl (cookies): all carousel slides, uncropped.
     full = await _instagram_gallery_dl(url)
@@ -1332,6 +1342,16 @@ async def _instagram_resolve(url: str, domain: str) -> dict:
             want_gallery=True,
             scope_permalink=canonical_source_url(url),
         ) or {}
+        # The page's own media record first. It names every slide and says
+        # which are clips, with a downloadable MP4 for each; the stage walk
+        # below can only see pictures, so a clip slide reaches it as its cover
+        # frame and the clip is lost. Same shape as the API tier, so the clips
+        # download through the same path.
+        from backend.core.instagram import media_from_page
+
+        page_info = media_from_page(rendered.get("html") or "", url)
+        if page_info is not None:
+            return _instagram_from_info(page_info, url, domain, IG_TIER_BROWSER_RENDER)
         # The sniff pass already saw a still on this page; keep it as the floor
         # so a flaky second render can never downgrade a resolved post to the
         # needs-login bookmark below.

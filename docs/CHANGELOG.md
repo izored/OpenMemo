@@ -7,6 +7,11 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+### Fixed
+- 🎞️ **An Instagram carousel with clips in it saves the clips, not just their covers.** Without an Instagram login, openMemo reads a carousel by paging through it in a browser and keeping each picture it sees. A clip slide plays from a stream with no picture of its own, so all it found was the clip's cover frame. A post with five clips and one photo came back as six small stills, and no clip was ever downloaded.
+
+  The page already lists every slide in its own data: which ones are clips, and a plain MP4 file for each. openMemo now reads that list first, the same way it reads a logged-in save, so the clips download with the carousel and play on the memo. Covers come in sharper too, 720×900 instead of 512×640. A page that does not carry the list still falls back to paging through it. Memos already saved this way fix themselves with a re-pull.
+
 ---
 ## [3.24.0] - 2026-12-04
 
