@@ -7,6 +7,9 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+---
+## [3.24.1] - 2026-12-09
+
 ### Fixed
 - 🎞️ **An Instagram carousel with clips in it saves the clips, not just their covers.** Without an Instagram login, openMemo reads a carousel by paging through it in a browser and keeping each picture it sees. A clip slide plays from a stream with no picture of its own, so all it found was the clip's cover frame. A post with five clips and one photo came back as six small stills, and no clip was ever downloaded.
 
