@@ -26,6 +26,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useOlderWheels } from './older-mac-wheels.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DESKTOP = path.resolve(SCRIPT_DIR, '..');
@@ -95,6 +96,11 @@ if (!fs.existsSync(pythonBin)) die(`Expected interpreter missing at ${pythonBin}
 log('Installing backend requirements (arm64 wheels)…');
 run(`"${pythonBin}" -m pip install --upgrade pip wheel`);
 run(`"${pythonBin}" -m pip install --no-cache-dir -r "${path.join(ROOT, 'backend', 'requirements.txt')}"`);
+const sitePackages = execSync(
+  `"${pythonBin}" -c "import sysconfig; print(sysconfig.get_path('purelib'))"`,
+).toString().trim();
+const swapped = useOlderWheels(pythonBin, sitePackages);
+if (swapped.length) log(`Swapped for builds older Macs can load: ${swapped.join(', ')}`);
 
 // --- 3. backend source -------------------------------------------------------
 log('Copying backend package…');

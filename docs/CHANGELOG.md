@@ -15,6 +15,8 @@ All notable changes to OpenMemo are documented here.
 ### Fixed
 - 🧪 **The backend tests no longer open a real browser.** Run inside the Docker image, they launched the app's own Chromium, went out to the web, and then one test waited forever on it. PDF text extraction also has real tests now. It had none.
 
+- 🍎 **The Mac app builds again.** GitHub switched off the macOS 14 build machine, so 3.24.0 and 3.24.1 went out with no `.dmg` and nothing said so. Builds now run on macOS 15. That machine would also have packed a component only macOS 15 can load, so the build now swaps in the older version of it and stops if there isn't one.
+
 ---
 ## [3.24.1] - 2026-12-09
 
