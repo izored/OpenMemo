@@ -23,7 +23,7 @@ jobs:
   build:
     # Pinned, not macos-latest, so an OS jump never lands in a release unseen.
     # GitHub retires these: once macos-14 went, every build was cancelled in two
-    # seconds and 3.24.0 and 3.24.1 shipped with no .dmg.
+    # seconds and 3.24.0 to 3.24.2 shipped with no .dmg.
     runs-on: macos-15            # Apple Silicon (arm64)
     timeout-minutes: 40
     steps:

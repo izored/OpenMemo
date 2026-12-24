@@ -19,10 +19,18 @@ All notable changes to OpenMemo are documented here.
 - 🧭 **Two old packages stay where they are on purpose.** chromadb, which powers search, stays on 0.5.5. Its advisories are in the server mode openMemo does not run, and the newer line would rewrite your search index. Electron in the Mac app is well behind too, and gets its own release once it has been tested on a real Mac.
 
 ### Fixed
-- 🍎 **The Mac app builds again.** GitHub switched off the macOS 14 build machine, so 3.24.0 and 3.24.1 went out with no `.dmg` and nothing said so. Builds now run on macOS 15, and this release brings the Mac app everything it missed from both.
+- 🍎 **The Mac app builds again.** GitHub switched off the macOS 14 build machine, so 3.24.0, 3.24.1 and 3.24.2 went out with no `.dmg` and nothing said so. Builds now run on macOS 15, and this release brings the Mac app everything it missed from all three.
 - 🧩 **Building on a newer Mac no longer locks out older ones.** The new build machine would have packed a copy of orjson that only macOS 15 can load, giving you an app that installs fine and then fails to start on macOS 14. The build now swaps in the version older Macs can read, and stops with an error if there isn't one.
 - 🧪 **The backend tests no longer open a real browser.** Run inside the Docker image, they launched the app's own Chromium, went out to the web, and then one test waited on it forever. GitHub never saw it, because its test machine has no Chromium. Both now behave the same.
 - 📄 **Reading the text of a PDF has real tests.** It had none, so an update could have emptied every new PDF you saved without a single test failing. The new ones build a real PDF and read it back, page by page.
+
+---
+## [3.24.2] - 2026-12-24
+
+### Fixed
+- 🎙️ **Transcribe works again.** Turning speech into text failed on every file, audio or video, before the model heard a second of it. The library that opens media files (PyAV) dropped an option in version 19 that the speech library (faster-whisper) still uses, and openMemo's install did not say which version it needed, so a rebuild picked up the pair that does not work together. The version is now held to the 18 line, which works. A new test decodes a real clip the way the app does, so a mismatch like this fails before a release instead of after it.
+
+- 🗂️ **Any Space in the sidebar can be collapsed, including the one you are in.** The Space on screen was always forced open, so its arrow did nothing, and an empty Space sat there showing "No collections yet" with no way to fold it. The arrow now works on every Space at any time. Clicking the Space itself folds and unfolds it too once you are on its home page; from one of its collections, the first click still takes you to that home page. Opening a Space still drops its collections down, and a reload keeps it the way you left it.
 
 ---
 ## [3.24.1] - 2026-12-09
