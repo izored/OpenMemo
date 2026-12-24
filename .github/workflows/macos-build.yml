@@ -1,7 +1,7 @@
 name: Build macOS app (.dmg)
 
 # Builds the Apple-Silicon .dmg in the cloud. Manual (workflow_dispatch) or on a
-# version tag push. The macos-14 runner IS arm64, which bundle-backend.mjs
+# version tag push. The macos-15 runner IS arm64, which bundle-backend.mjs
 # requires (it downloads an arm64 Python + native wheels + arm64 ffmpeg).
 #
 # Unsigned / ad-hoc only (no paid Apple account → CSC_IDENTITY_AUTO_DISCOVERY=false),
@@ -21,7 +21,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14            # Apple Silicon (arm64)
+    # Pinned, not macos-latest, so an OS jump never lands in a release unseen.
+    # GitHub retires these: once macos-14 went, every build was cancelled in two
+    # seconds and 3.24.0 to 3.24.2 shipped with no .dmg.
+    runs-on: macos-15            # Apple Silicon (arm64)
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5

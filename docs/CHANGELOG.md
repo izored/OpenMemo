@@ -7,6 +7,24 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+### Changed
+- 🔒 **Every part that opens a stranger's file or page is patched.** openMemo spends its day reading PDFs, images and web pages it has never seen before, and the libraries doing that reading were the ones furthest behind. They moved first, and nothing you use changes.
+  - pypdf 5.1.0 to 7.4.0. It reads the text out of a saved PDF. The old version had 68 published advisories, most of them a crafted file that hangs it or eats the memory.
+  - Pillow 10.4.0 to 13.0.0. It has 55 fixes behind it, four of them critical. openMemo only uses it to save the JPEG cover of a PDF, so the exposure was small, but the old line is not getting the fixes.
+  - lxml 5.3.0 to 6.2.1. It parses the pages you save. Before 6.1 its default settings could be talked into reading files off your disk.
+  - soupsieve 2.10 to 4.1. It finds things inside those pages, and a crafted selector could hang it.
+  - certifi now has a floor of 2026.10.18. The bundle before it still trusted the emSign roots, whose intermediate keys were compromised, and openMemo fetches from the open web all day.
+- 🌐 **The web server underneath is current again.** FastAPI goes from 0.116.2 to 0.168.1 and Starlette from 0.48 to 1.10. That closes six Starlette advisories: a Range header or an oversized form could stall the app with one request, an unchecked Host header could change the address it thought it was serving, and on Windows a network path could leak your login hash.
+- 🧰 **The frontend packages are patched, and npm audit is back to zero.** It was reporting 17 problems. React Router moves to 7.18.8, which is the only one that ships in the app. The rest are the tools that build and test it: Vite 7.3.8, Vitest 4.1.12, jsdom 29.1.1, ws 8.23.3 and ESLint 10.17. The Vite one was critical, letting anyone on the network run code on a dev server exposed with `--host`.
+- 🧭 **Two old packages stay where they are on purpose.** chromadb, which powers search, stays on 0.5.5. Its advisories are in the server mode openMemo does not run, and the newer line would rewrite your search index. Electron in the Mac app is well behind too, and gets its own release once it has been tested on a real Mac.
+
+### Fixed
+- 🍎 **The Mac app builds again.** GitHub switched off the macOS 14 build machine, so 3.24.0, 3.24.1 and 3.24.2 went out with no `.dmg` and nothing said so. Builds now run on macOS 15, and this release brings the Mac app everything it missed from all three.
+- 🧩 **Building on a newer Mac no longer locks out older ones.** The new build machine would have packed a copy of orjson that only macOS 15 can load, giving you an app that installs fine and then fails to start on macOS 14. The build now swaps in the version older Macs can read, and stops with an error if there isn't one.
+- 🎬 **The Mac app gets its ffmpeg from somewhere that stays up.** ffmpeg makes the video thumbnails and stitches downloads together. The site it came from disappeared, which stopped the Mac build on its own. openMemo now takes the same maker's build from PyPI, checks the file is exactly the expected one, and tries it out on a small clip before packing it. Before this, nothing checked that file at all.
+- 🧪 **The backend tests no longer open a real browser.** Run inside the Docker image, they launched the app's own Chromium, went out to the web, and then one test waited on it forever. GitHub never saw it, because its test machine has no Chromium. Both now behave the same.
+- 📄 **Reading the text of a PDF has real tests.** It had none, so an update could have emptied every new PDF you saved without a single test failing. The new ones build a real PDF and read it back, page by page.
+
 ---
 ## [3.24.2] - 2026-12-24
 

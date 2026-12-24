@@ -51,3 +51,13 @@ os.environ.setdefault("FILES_DIR", str(_files_dir))
 # surfaced as GET /api/memos intermittently returning an empty list. The queue
 # itself is covered directly by test_jobs_queue.py.
 os.environ.setdefault("OPENMEMO_DISABLE_JOB_WORKERS", "1")
+
+# No shared browser in the suite. headless.py keeps one Chromium in a module
+# global, tied to the event loop that launched it, and every async test here gets
+# a new loop. With Chromium installed (the Docker image) the second test to
+# render a page waited forever on the first one's dead loop, and the renders went
+# out to the real web. CI has no Chromium, so it never saw either. This gives
+# both the same behaviour: render_page returns None, as on a machine without it.
+from backend.core import headless  # noqa: E402  (after the env vars above)
+
+headless._unavailable = True
