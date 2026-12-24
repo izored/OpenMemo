@@ -21,6 +21,7 @@ All notable changes to OpenMemo are documented here.
 ### Fixed
 - 🍎 **The Mac app builds again.** GitHub switched off the macOS 14 build machine, so 3.24.0, 3.24.1 and 3.24.2 went out with no `.dmg` and nothing said so. Builds now run on macOS 15, and this release brings the Mac app everything it missed from all three.
 - 🧩 **Building on a newer Mac no longer locks out older ones.** The new build machine would have packed a copy of orjson that only macOS 15 can load, giving you an app that installs fine and then fails to start on macOS 14. The build now swaps in the version older Macs can read, and stops with an error if there isn't one.
+- 🎬 **The Mac app gets its ffmpeg from somewhere that stays up.** ffmpeg makes the video thumbnails and stitches downloads together. The site it came from disappeared, which stopped the Mac build on its own. openMemo now takes the same maker's build from PyPI, checks the file is exactly the expected one, and tries it out on a small clip before packing it. Before this, nothing checked that file at all.
 - 🧪 **The backend tests no longer open a real browser.** Run inside the Docker image, they launched the app's own Chromium, went out to the web, and then one test waited on it forever. GitHub never saw it, because its test machine has no Chromium. Both now behave the same.
 - 📄 **Reading the text of a PDF has real tests.** It had none, so an update could have emptied every new PDF you saved without a single test failing. The new ones build a real PDF and read it back, page by page.
 
