@@ -8,9 +8,12 @@ All notable changes to OpenMemo are documented here.
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
 ### Changed
-- 🔒 **Dependencies patched for the October 2026 advisories.** Pillow goes from 10.4 to 13.0, which closes a long run of image-decoder bugs published in mid-October, five of them rated critical. openMemo only uses Pillow to save the JPEG cover of a PDF, so the exposure was small, but the old line is not getting the fixes. The certificate bundle (certifi) now has a floor of 2026.10.18. The release before it still trusted the emSign roots whose intermediate keys were compromised, and openMemo fetches pages from the open web all day.
+- 🔒 **Dependencies patched for the October to December 2026 advisories.** The pieces that open files and pages from strangers were the ones behind, so they moved first. PDF reading (pypdf 5.1 to 7.4) could be hung by a crafted file, 68 published ways. Image decoding (Pillow 10.4 to 13.0) had four critical bugs, though openMemo only uses it to save PDF covers. Page parsing (lxml 5.3 to 6.2) could be talked into reading local files. The web server underneath (FastAPI 0.116 to 0.168, Starlette 0.48 to 1.10) could be stalled by one request. The certificate bundle no longer trusts the emSign roots whose keys were compromised.
 
-  The frontend build tools move to Vite 7.3.7 and Vitest 4.1.12. Those advisories hit the dev server and the test runner, not the app itself, but I run the dev server on Windows, which is exactly where two of them bite. Nothing you use changes.
+  On the frontend, React Router and the build tools are patched too, and npm audit is back to zero. Nothing you use changes.
+
+### Fixed
+- 🧪 **The backend tests no longer open a real browser.** Run inside the Docker image, they launched the app's own Chromium, went out to the web, and then one test waited forever on it. PDF text extraction also has real tests now. It had none.
 
 ---
 ## [3.24.1] - 2026-12-09
