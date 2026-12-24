@@ -7,6 +7,9 @@ All notable changes to OpenMemo are documented here.
 
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
+---
+## [3.24.3] - 2026-12-24
+
 ### Changed
 - 🔒 **Every part that opens a stranger's file or page is patched.** openMemo spends its day reading PDFs, images and web pages it has never seen before, and the libraries doing that reading were the ones furthest behind. They moved first, and nothing you use changes.
   - pypdf 5.1.0 to 7.4.0. It reads the text out of a saved PDF. The old version had 68 published advisories, most of them a crafted file that hangs it or eats the memory.
