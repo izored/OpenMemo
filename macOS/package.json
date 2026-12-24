@@ -1,7 +1,7 @@
 {
   "name": "openmemo-desktop",
   "productName": "OpenMemo",
-  "version": "3.23.0",
+  "version": "3.24.2",
   "description": "OpenMemo \u2014 your local AI knowledge OS, as a native macOS app.",
   "author": "izo.studio",
   "license": "MIT",
@@ -14,7 +14,7 @@
     "dev": "npm run build:ts && electron .",
     "bundle:backend": "node scripts/bundle-backend.mjs",
     "dist": "npm run build:ts && npm run build:frontend && npm run bundle:backend && electron-builder --mac --arm64 --publish never",
-    "test": "npm run build:ts && node --test dist-electron/*.test.js"
+    "test": "npm run build:ts && node --test dist-electron/*.test.js scripts/*.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

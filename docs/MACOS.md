@@ -252,7 +252,8 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npm run dist
 |-----|---------|
 | `PBS_ASSET_URL` | Pin an exact [python-build-standalone](https://github.com/astral-sh/python-build-standalone/releases) `install_only` arm64 macOS `.tar.gz` (otherwise the latest is auto-resolved). |
 | `FFMPEG_SRC` | Path to a local static arm64 `ffmpeg` to bundle (skips download). |
-| `FFMPEG_URL` | Alternate URL for a static arm64 `ffmpeg` (`.zip` or raw binary). |
+| `FFMPEG_URL` | Alternate URL for a static arm64 `ffmpeg` (`.zip`, `.whl` or raw binary). The default is a pinned `imageio-ffmpeg` wheel from PyPI. |
+| `FFMPEG_SHA256` | Expected digest of the `FFMPEG_URL` download. The default download is always checked. |
 
 ---
 

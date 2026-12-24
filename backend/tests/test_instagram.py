@@ -468,3 +468,127 @@ class TestBrowserTiersCarryTheWords:
         monkeypatch.setattr("backend.core.headless.render_page", _render)
         await _instagram_resolve(PHOTO, "instagram.com")
         assert seen.get("scope_permalink") == PHOTO
+
+
+# A logged-out render of a mixed carousel, in the shape Instagram served it on
+# 2026-12-09 (@vincentschwenk, /p/Dgp0PKFiLJh/): the post's own record sits deep
+# inside a `require` bootstrap in a <script type="application/json">, and the
+# same page bootstraps a NEIGHBOUR post's record too. Five clips and one photo;
+# the clips play from blob: URLs on stage, so a reader that looks at the page
+# sees five cover frames and no clip at all.
+MIXED = "https://www.instagram.com/p/Dgp0PKFiLJh/"
+
+
+def _clip(n):
+    return {
+        "media_type": 2,
+        "has_audio": False,
+        "image_versions2": {"candidates": [
+            {"url": f"https://cdn/v/t51/cover{n}.jpg", "width": 720, "height": 900},
+        ]},
+        # No width/height on the logged-out record, only a type code.
+        "video_versions": [
+            {"type": "101", "url": f"https://cdn/o1/v/t16/clip{n}.mp4"},
+            {"type": "102", "url": f"https://cdn/o1/v/t16/clip{n}.mp4"},
+        ],
+    }
+
+
+def _mixed_page():
+    import json as _json
+
+    post = {
+        "code": "Dgp0PKFiLJh",
+        "media_type": 8,
+        "caption": {"text": "Scandi Candy\nA candy world"},
+        "user": {"username": "vincentschwenk"},
+        "image_versions2": {"candidates": [{"url": "https://cdn/v/t51/cover0.jpg"}]},
+        "carousel_media": [
+            _clip(0), _clip(1), _clip(2),
+            {"media_type": 1, "image_versions2": {"candidates": [
+                {"url": "https://cdn/v/t51/photo.jpg"},
+            ]}},
+            _clip(4), _clip(5),
+        ],
+    }
+    neighbour = {
+        "code": "OtherPost123",
+        "media_type": 2,
+        "image_versions2": {"candidates": [{"url": "https://cdn/v/t51/other.jpg"}]},
+        "video_versions": [{"url": "https://cdn/o1/v/t16/other.mp4"}],
+    }
+    boot = {"require": [["X", "y", None, [{"__bbox": {"require": [
+        ["R", "r", None, [None, {"__bbox": {"result": {"data": {"grid": [neighbour]}}}}]],
+        ["R", "r", None, [None, {"__bbox": {"result": {"data": {
+            "xig_polaris_media": {"if_not_gated_logged_out": post},
+        }}}}]],
+    ]}}]]]}
+    return (
+        "<html><head></head><body>"
+        '<script type="application/json" data-sjs>{"unrelated": true}</script>'
+        f'<script type="application/json" data-sjs>{_json.dumps(boot)}</script>'
+        "</body></html>"
+    )
+
+
+class TestMediaFromPage:
+    def test_reads_every_slide_and_types_the_clips(self):
+        from backend.core.instagram import media_from_page
+
+        r = media_from_page(_mixed_page(), MIXED)
+        assert r["media_type"] == "carousel"
+        assert [s["type"] for s in r["gallery"]] == [
+            "video", "video", "video", "image", "video", "video",
+        ]
+        assert r["gallery"][0]["video_url"] == "https://cdn/o1/v/t16/clip0.mp4"
+        assert "video_url" not in r["gallery"][3]
+        assert r["thumbnail"] == "https://cdn/v/t51/cover0.jpg"
+        assert r["caption"] == "Scandi Candy\nA candy world"
+
+    def test_never_takes_a_neighbours_record(self):
+        from backend.core.instagram import media_from_page
+
+        r = media_from_page(_mixed_page(), "https://www.instagram.com/p/OtherPost123/")
+        assert r["media_type"] == "video"
+        assert r["video_url"] == "https://cdn/o1/v/t16/other.mp4"
+        # A shortcode the page does not carry is nothing, not the first record.
+        assert media_from_page(_mixed_page(), "https://www.instagram.com/p/NotHere999/") is None
+
+    def test_a_page_with_no_record_is_none(self):
+        from backend.core.instagram import media_from_page
+
+        assert media_from_page(LIVE_OG_HTML, MIXED) is None
+        assert media_from_page("", MIXED) is None
+        broken = '<script type="application/json">{"code": "Dgp0PKFiLJh", </script>'
+        assert media_from_page(broken, MIXED) is None
+
+
+class TestRenderTierKeepsTheClips:
+    async def test_mixed_carousel_saves_its_clips(self, monkeypatch, blocked_api):
+        from backend.api.ingest import has_remote_clips
+
+        _patch_sniff(monkeypatch, {"media_url": None, "main_image": "https://cdn/v/t51/cover0.jpg"})
+        # What the stage walk sees: six pictures, five of them cover frames.
+        _patch_render(
+            monkeypatch, "https://cdn/v/t51/cover0.jpg",
+            slides=[f"https://cdn/v/t51/frame{i}.jpg" for i in range(6)],
+            html=_mixed_page(),
+        )
+        r = await _instagram_resolve(MIXED, "instagram.com")
+        assert r["type"] == "image"
+        assert r["resolve_tier"] == "instagram:browser-render"
+        assert [s["type"] for s in r["gallery"]].count("video") == 5
+        assert r["title"] == "Scandi Candy"
+        # The gate the save path uses to queue cache_gallery_clips. False here
+        # is the bug: the memo saved, and no clip was ever downloaded.
+        assert has_remote_clips(r["gallery"])
+
+    async def test_no_record_keeps_the_stage_walk(self, monkeypatch, blocked_api):
+        _patch_sniff(monkeypatch, {"media_url": None, "main_image": "https://cdn/a.jpg"})
+        _patch_render(
+            monkeypatch, "https://cdn/a.jpg",
+            slides=["https://cdn/a.jpg", "https://cdn/b.jpg"], html=LIVE_OG_HTML,
+        )
+        r = await _instagram_resolve(PHOTO, "instagram.com")
+        assert [s["url"] for s in r["gallery"]] == ["https://cdn/a.jpg", "https://cdn/b.jpg"]
+        assert r["title"] == "Never thought I would be a capri girl, but here I am"

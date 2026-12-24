@@ -610,21 +610,63 @@ def has_embed_player(url: str) -> bool:
 # image instead of a video. Deliberately conservative — ambiguous paths (e.g.
 # Instagram /p/, which can be photo OR video) are left out so a real video is
 # never mislabeled a photo. yt-dlp still wins whenever it can pull an actual video.
+#
+# Reddit's post permalink `/r/<sub>/comments/<id>/` is DELIBERATELY absent: a
+# thread can be a video, a photo, or plain text, and only the scoped read can
+# tell. The Reddit shapes we DO recognise here are the ones that name a still
+# by themselves — a gallery post, and the /media?url= redirect (handled below
+# because its evidence is in the query string, not the path).
 _PHOTO_PATH_RE = re.compile(
     r"""
       facebook\.com/(?:photo\b|photo\.php|[^/]+/photos/)   # FB photo permalinks
     | tiktok\.com/@[^/]+/photo/                             # TikTok photo mode
     | (?:twitter|x)\.com/[^/]+/status/\d+/photo/           # X/Twitter photo view
+    | reddit\.com/gallery/[A-Za-z0-9]+                     # Reddit gallery post
     """,
     re.I | re.X,
 )
+
+# Extensions carrying a still image, matched against a URL PATH (no query).
+_IMAGE_EXT_RE = re.compile(r"\.(?:png|jpe?g|gif|webp|bmp|tiff?|avif|heic)$", re.I)
+
+
+def _reddit_media_wrapper_hint(url: str) -> str | None:
+    """'image' for Reddit's ``/media?url=<encoded>`` redirector when the wrapped
+    URL is a still. Reddit uses this shape when a post's link goes off-site or
+    to preview.redd.it; the wrapped URL is the picture, and its extension is
+    the evidence. Anything not shaped like this returns None."""
+    try:
+        parts = urlparse(url or "")
+    except Exception:
+        return None
+    host = (parts.netloc or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if host != "reddit.com" and not host.endswith(".reddit.com"):
+        return None
+    if (parts.path or "") != "/media":
+        return None
+    from urllib.parse import parse_qs
+
+    inner = (parse_qs(parts.query).get("url") or [""])[0]
+    if not inner:
+        return None
+    try:
+        inner_path = urlparse(unquote(inner)).path or ""
+    except Exception:
+        return None
+    return "image" if _IMAGE_EXT_RE.search(inner_path) else None
 
 
 def _url_media_hint(url: str) -> str | None:
     """Return 'image' when the URL path unambiguously points at a still photo on
     a video-capable host, else None. Centralizes photo-vs-video disambiguation so
     no classify/render site hardcodes per-host rules (ADR-001)."""
-    return "image" if _PHOTO_PATH_RE.search(url or "") else None
+    if not url:
+        return None
+    if _PHOTO_PATH_RE.search(url):
+        return "image"
+    return _reddit_media_wrapper_hint(url)
 
 
 async def extract_video(url: str) -> dict:
@@ -1141,6 +1183,37 @@ def _instagram_titles(text: dict, fallback: str = "Instagram post") -> dict:
     }
 
 
+def _instagram_from_info(info: dict, url: str, domain: str, tier: str) -> dict:
+    """A memo dict from a normalized media record (`core.instagram._normalize`).
+
+    One shape for every tier that reads Instagram's own media record, whether
+    it came from the media-info API or out of the rendered page: a carousel is
+    a gallery whose clip slides carry `video_url` (what `cache_gallery_clips`
+    downloads), a lone clip is a video memo, anything else a photo."""
+    caption = info.get("caption") or ""
+    base = {
+        "title": info.get("title") or "Instagram post",
+        "description": caption[:500],
+        "content_text": caption,
+        "source_url": canonical_source_url(url),
+        "source_domain": domain,
+        "source_favicon": None,
+        "resolve_tier": tier,
+        # Signed CDN URLs expire (oe=) — ingest.cache_thumbnail localizes the
+        # thumbnail right after save so the memo survives the post's deletion.
+        "thumbnail_path": info.get("thumbnail") or "",
+    }
+    if info.get("media_type") == "carousel":
+        base["gallery"] = info.get("gallery")
+        base["type"] = "image"
+    elif info.get("media_type") == "video":
+        base["video_description"] = caption
+        base["type"] = "video"
+    else:
+        base["type"] = "image"
+    return base
+
+
 async def _instagram_resolve(url: str, domain: str) -> dict:
     """Resolve any Instagram post (photo / carousel / video) to a memo dict.
 
@@ -1171,28 +1244,7 @@ async def _instagram_resolve(url: str, domain: str) -> dict:
         info = await fetch_media_info(url, cookies_path=cookies)
         tier = IG_TIER_API_COOKIE
     if info is not None:
-        caption = info.get("caption") or ""
-        base = {
-            "title": info.get("title") or "Instagram post",
-            "description": caption[:500],
-            "content_text": caption,
-            "source_url": canonical_source_url(url),
-            "source_domain": domain,
-            "source_favicon": fav,
-            "resolve_tier": tier,
-            # Signed CDN URLs expire (oe=) — ingest.cache_thumbnail localizes the
-            # thumbnail right after save so the memo survives the post's deletion.
-            "thumbnail_path": info.get("thumbnail") or "",
-        }
-        if info.get("media_type") == "carousel":
-            base["gallery"] = info.get("gallery")
-            base["type"] = "image"
-        elif info.get("media_type") == "video":
-            base["video_description"] = caption
-            base["type"] = "video"
-        else:
-            base["type"] = "image"
-        return base
+        return _instagram_from_info(info, url, domain, tier)
 
     # Tier 3 — gallery-dl (cookies): all carousel slides, uncropped.
     full = await _instagram_gallery_dl(url)
@@ -1290,6 +1342,16 @@ async def _instagram_resolve(url: str, domain: str) -> dict:
             want_gallery=True,
             scope_permalink=canonical_source_url(url),
         ) or {}
+        # The page's own media record first. It names every slide and says
+        # which are clips, with a downloadable MP4 for each; the stage walk
+        # below can only see pictures, so a clip slide reaches it as its cover
+        # frame and the clip is lost. Same shape as the API tier, so the clips
+        # download through the same path.
+        from backend.core.instagram import media_from_page
+
+        page_info = media_from_page(rendered.get("html") or "", url)
+        if page_info is not None:
+            return _instagram_from_info(page_info, url, domain, IG_TIER_BROWSER_RENDER)
         # The sniff pass already saw a still on this page; keep it as the floor
         # so a flaky second render can never downgrade a resolved post to the
         # needs-login bookmark below.

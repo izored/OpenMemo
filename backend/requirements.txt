@@ -1,16 +1,21 @@
-fastapi==0.115.0
+fastapi==0.168.1
+# Floor, not a pin: FastAPI picks the version, and every Starlette before 1.3.1
+# has a Range-header or form-limit denial of service.
+starlette>=1.3.1
 uvicorn[standard]==0.30.6
 sqlalchemy==2.0.35
 aiosqlite==0.20.0
 chromadb==0.5.5
 httpx==0.27.2
-python-multipart==0.0.9
+python-multipart==0.0.32
 beautifulsoup4==4.12.3
+# Comes in through beautifulsoup4. Before 4.0.0 a crafted selector can hang it.
+soupsieve>=4.0.0
 html2text==2024.2.26
 python-docx==1.1.2
 openpyxl==3.1.5
 # pypdf is the maintained successor of PyPDF2 (same PdfReader API, plans/013)
-pypdf==5.1.0
+pypdf==7.4.0
 # Renders page one of a PDF into the card's cover (core/pdf_thumb.py). pypdf
 # reads text and cannot rasterize. Permissively licensed wheels that bundle
 # PDFium, so unlike pdf2image there is no poppler to install in the image, and
@@ -27,13 +32,24 @@ yt-dlp>=2025.1.0
 # pull photo posts at all; gallery-dl is purpose-built for them + carousels.
 gallery-dl>=1.30.0
 readability-lxml==0.8.1
-lxml==5.3.0
-pillow==10.4.0
+# Before 6.1.0 the default parser follows external entities to local files.
+lxml==6.2.1
+# 13.0.0 closes the October 2026 batch (heap overflows in the TIFF, JPEG and
+# FlashPix code, decompression-bomb bypasses). Needs Python 3.11+; the image is 3.12.
+pillow==13.0.0
+# certifi comes in through httpx and requests. Pinned as a floor because
+# 2026.10.18 drops the emSign roots whose intermediate keys were compromised.
+certifi>=2026.10.18
 websockets==12.0
 apscheduler==3.10.4
 # Local speech-to-text for audio memos. Pulls ctranslate2 + av (bundled
 # ffmpeg) + tokenizers; CPU (int8) or CUDA (float16). Multilingual.
 faster-whisper>=1.0.0
+# faster-whisper asks for any av from 11 up, but its 1.2.1 passes an argument to
+# av.open() that PyAV 19 removed, so every transcription crashed. Fixed on their
+# main branch, not released yet: lift the cap once a release has it. The floor is
+# the first PyAV that no longer leaks memory on every file it decodes.
+av>=18.0.0,<19
 # Reads artist/title tags from uploaded music files (ID3 / MP4 / Vorbis). Tiny,
 # pure-Python; best-effort — ingest works without it (no artist shown). (ADR-010)
 mutagen>=1.47.0

@@ -158,8 +158,27 @@ theme, so it now stays the same readable red on any segment, theme, or accent
 | Player size | Big* |
 
 The panel footer carries the key, in the creator's voice: *"\* My picks. This is
-how I run openMemo, and how it looks best to me."* It is a hint only. The actual
-defaults are unchanged and nothing is forced.
+how I run openMemo, and how it looks best to me."* It is a hint only, with one
+exception: Minimal is now also the **default** card style for a browser with no
+saved appearance.
+
+### Card style below desktop width
+
+The appearance panel is desktop-only (it is hidden in the mobile block of
+`openmemo.css`), so a phone or tablet never gets to pick a card style. Below
+1024px (`LG_MAX`) `applyTweaks` therefore always writes `data-card="minimal"`,
+whatever the saved tweak says. The saved choice is not touched, and a
+`matchMedia` listener puts it back the moment the window is wide again.
+
+### A phone's first look
+
+A phone gets a look chosen for it on first load: the **Fractal Maze** preset
+(wallpaper, green accent, dark theme) plus minimal cards. `withMobileDefaults` in
+`lib/appearance.ts` applies it once per browser, when the screen is below 1024px
+with a coarse pointer, and records that it did, so the drawer's light/dark toggle
+keeps working afterwards and a narrow desktop window is never restyled. It uses
+the same `presetTweaks` helper as the Appearance gallery, so picking a preset and
+the phone default can never mean two different things.
 
 ### Live badge
 

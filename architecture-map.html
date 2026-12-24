@@ -524,11 +524,11 @@ const nodes = [
     plain:'Where the track list comes from when you paste a Spotify playlist.',
     path:'backend/core/playlist.py',
     tag:['music','all'] }),
-  N('qobuz-relay','external','Music relay','lossless audio',1440,818,NW,NH,'external',{
-    role:'Community relay that returns the lossless file, matched by ISRC.',
-    plain:'A shared service that hands back the high quality audio file.',
-    path:'backend/core/music_relay.py',
-    notes:['Off by default since 3.9.0; a switch, not an assumption','Audio is sourced by ISRC, not from Spotify or Apple themselves','A hobbyist single point of failure; treat an outage as expected'],
+  N('qobuz-relay','external','Music add-ons','lossless audio',1440,818,NW,NH,'external',{
+    role:'Lossless add-ons the user adds in Settings, spoken to over the BitChord add-on protocol.',
+    plain:'Services you choose that hand back the high quality audio file.',
+    path:'backend/core/music_sources.py',
+    notes:['None ship with openMemo; with none set up, music links 404','Replaced the shared SpotiFLAC relay, retired 2026-12 after its hosts went offline for good'],
     tag:['music','all'] }),
 
   /* ---------- MESH ---------- */
@@ -646,22 +646,22 @@ const nodes = [
     path:'backend/core/playlist.py',
     notes:['Bulk download is an unchecked opt-in; a preselected whole playlist once started 100 downloads unasked'],
     tag:['music','all'] }),
-  N('spotiflac','mediac','spotiflac.py','lossless match',600,1622,NW,NH,'mediac',{
-    role:'Matches a track to its lossless file by ISRC, with a search fallback.',
+  N('spotiflac','mediac','music_fetch.py','fetch order',600,1622,NW,NH,'mediac',{
+    role:'Fetches a Spotify or Apple Music track: your lossless sources first, then the opt-in lossy fallback.',
     plain:'Finds the high quality version of a song.',
-    path:'backend/core/spotiflac.py',
-    notes:['The search fallback is why covers and karaoke versions used to land as the real song'],
+    path:'backend/core/music_fetch.py',
+    notes:['A FLAC on disk is only ever replaced by a better FLAC','Metadata (and the length every match needs) comes from spotiflac.py and apple_music.py'],
     tag:['music','all'] }),
   N('apple-music-mod','mediac','apple_music.py','Apple playlists',600,1696,NW,NH,'mediac',{
     role:'Reads an Apple Music playlist into tracks.',
     plain:'Understands Apple Music links.',
     path:'backend/core/apple_music.py',
     tag:['music','all'] }),
-  N('music-relay','mediac','music_relay.py','relay session',600,1770,NW,NH,'mediac',{
-    role:'Talks to the lossless relay, including the one-off verification challenge.',
-    plain:'Handles the shared service that returns the audio file.',
-    path:'backend/core/music_relay.py',
-    notes:['The callback lands at /session-grant, a path the relay fixes; nginx forwards it explicitly','428 means no session was sent, 401 means it was rejected'],
+  N('music-relay','mediac','music_sources.py','add-on client',600,1770,NW,NH,'mediac',{
+    role:'Talks to your add-ons: manifest, search, stream, then checks the FLAC header before any download.',
+    plain:'Asks the services you chose for the audio file and checks it is the real thing.',
+    path:'backend/core/music_sources.py',
+    notes:['Same recording or nothing: title, artists, length within 3 s','A download must decode end to end to the song length','HTTPS media only, never a private address'],
     tag:['music','all'] }),
   N('transcribe','mediac','transcribe.py','faster-whisper',600,1844,NW,NH,'mediac',{
     role:'Local speech to text, GPU or CPU, dozens of languages.',
@@ -866,9 +866,9 @@ const edges = [
   { from:'playlist', to:'spotify',       kind:'api', label:'track list', tag:['music','all'] },
   { from:'music-router', to:'apple-music-mod', kind:'normal', label:'apple link', tag:['music','all'] },
   { from:'apple-music-mod', to:'apple-music', kind:'api', label:'track list', tag:['music','all'] },
-  { from:'music-router', to:'spotiflac', kind:'normal', label:'match by ISRC', tag:['music','all'] },
-  { from:'spotiflac', to:'music-relay',  kind:'normal', label:'request file', tag:['music','all'] },
-  { from:'music-relay', to:'qobuz-relay', kind:'api', label:'session + fetch', tag:['music','all'] },
+  { from:'music-router', to:'spotiflac', kind:'normal', label:'fetch track', tag:['music','all'] },
+  { from:'spotiflac', to:'music-relay',  kind:'normal', label:'ask sources', tag:['music','all'] },
+  { from:'music-relay', to:'qobuz-relay', kind:'api', label:'search + stream', tag:['music','all'] },
   { from:'music-router', to:'audio-meta', kind:'normal', label:'tags + art', tag:['music','all'] },
   { from:'ingest-router', to:'instagram', kind:'normal', label:'ig post', tag:['ingest','media','all'] },
   { from:'instagram', to:'instagram-login', kind:'normal', label:'cookies', tag:['ingest','all'] },

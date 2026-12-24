@@ -7,6 +7,22 @@ the decision, and its consequences, so a future reader knows *why*, not just
 
 ---
 
+## ADR-030: Music audio comes from add-ons the user chooses; the SpotiFLAC relay is retired
+
+**Date:** 2026-12-04 · **Status:** Accepted · **Supersedes:** ADR-017 and ADR-019 for where the audio comes from (their metadata front-ends stay) · **Relates to:** ADR-001
+
+**Context.** Every Apple Music and Spotify download went through one shared, hobbyist-run relay ported from SpotiFLAC. In August 2026 it stopped answering: its `qbz-oss`, `tdl-oss` and `amz-oss` hosts are NXDOMAIN, song.link's public API answers `401 PUBLIC_API_ACCESS_DEPRECATED`, and upstream rewrote itself as Flacora with no relay at all. Measured on the live library: 237 of 366 music-link tracks in error, 113 of 117 FLAC memos with no file on disk, last FLAC pulled 2026-08-10. Nothing was coming back.
+
+**Decision.** openMemo ships no audio source. The user adds lossless add-ons in Settings, speaking BitChord's open HTTP add-on protocol (the one OpenTune and its community add-ons use), and an opt-in lossy fallback through yt-dlp covers the rest. The protocol handling, tier negotiation, identity rules and FLAC header check are adapted from OpenTune (GPL-3.0, compatible with openMemo's AGPL-3.0 under section 13 of both) and credited in the source. The relay code is removed: `music_relay.py`, its verification routes and `/session-grant`, the Qobuz and song.link chain in `spotiflac.py` and `apple_music.py`, and its Settings card.
+
+- **Same recording or nothing.** Title, artists and a length within three seconds must agree, and an instrumental, karaoke or remix only wins when it was asked for. A stream must be native FLAC whose header agrees before anything downloads, and the finished file must decode to the song's length.
+- **A FLAC on disk is only replaced by a better FLAC.** Enforced in `fetch_track`, not the UI.
+- **Add-on URLs are secrets.** They can carry a token, so they stay in the settings file and only name and host cross the API.
+
+**Consequences.** No single third party can take music import down again, and no default sends anything anywhere: with no source set up, the music-link routes 404. The cost is that a user has to find a source. Spotify and Apple Music stay metadata front-ends, so ingestion, playlists and the localize pipeline are unchanged.
+
+---
+
 ## ADR-029: When a page is walled, read the payload it still ships
 
 **Date:** 2026-09-10 · **Status:** Accepted · **Relates to:** ADR "scope is the memo type, not the one provider", ADR-001
@@ -444,7 +460,7 @@ connects to openMemo at all.**
 
 ## ADR-019: Apple Music is a second SpotiFLAC front-end; Qobuz stays the only audio source
 
-**Date:** 2026-06-13 · **Status:** Shipped · **Builds on:** ADR-017 (Spotify links resolve to lossless FLAC through a no-account chain), ADR-001 (define shared things once)
+**Date:** 2026-06-13 · **Status:** Shipped, audio source superseded by ADR-030 (relay retired 2026-12) · **Builds on:** ADR-017 (Spotify links resolve to lossless FLAC through a no-account chain), ADR-001 (define shared things once)
 
 ### Context
 
@@ -505,7 +521,7 @@ The redesign surfaced a second, sneakier problem: sideways rails inside the Leni
 
 ## ADR-017: Spotify links resolve to lossless FLAC through a no-account provider chain, and the Music page owns its own add surface
 
-**Date:** 2026-06-12 · **Status:** Shipped · **Builds on:** ADR-015 (playlists are collections, tracks are audio memos), ADR-005 (music is a first-class media experience), ADR-004 (one shared engine pulls remote media), ADR-001 (define shared things once)
+**Date:** 2026-06-12 · **Status:** Shipped, audio source superseded by ADR-030 (relay retired 2026-12) · **Builds on:** ADR-015 (playlists are collections, tracks are audio memos), ADR-005 (music is a first-class media experience), ADR-004 (one shared engine pulls remote media), ADR-001 (define shared things once)
 
 ### Context
 
@@ -974,6 +990,9 @@ Eight decisions (detail + file map in the plan file): (1) one breakpoint set; (2
 - **Player crop fixed at the root**, so the 90%-zoom workaround is gone on every screen.
 - **Preserves ADR-005/006** (player internals, three-zone sidebar) and **ADR-008** (one `matchMedia` subscription, drawer animates with `transform`, no resize thrash).
 - **Owner override (2026-06-13):** the mobile drawer is **full-screen (100vw)**, not the `min(86vw,320px)` scrim originally chosen above — the owner wants the whole screen on a phone, with a prominent close button + top-bar logo→home for dismissal. The big now-playing player is also forced as the **mobile default** regardless of the `playerSize` appearance pref. Do not "correct" these back to the original table.
+- **Owner override (2026-10-09):** below `lg` the card style is always **Minimal**, the same way the big player is forced. The appearance panel does not exist on mobile, so no phone ever chose a style. The saved desktop choice is untouched.
+- **iOS Safari viewport rules (2026-10-09).** iOS 26 Safari and Comet draw the page under their floating bottom bar, so below `lg` the shell is `100lvh` (the whole screen) and `--toolbar-h` (`100lvh - 100dvh`, 0 where nothing floats) is added back as scroll padding so the end of a list scrolls clear of the bar. Fixed full-screen layers (background, grain, veil, drawer, scrim) sit on the layout viewport, which ends at the bar, so each drops its `bottom` by `--toolbar-h`. Never put `overflow: hidden` on `body`: it clips the shell at the bar and brings the band back. Bottom sheets sit on `--kb-inset` / `--vv-height` from `lib/keyboardInset.ts`, because the keyboard shrinks the visual viewport but leaves `position: fixed; bottom: 0` pinned behind it.
+- **Owner override (2026-10-09, 2):** a phone (below `lg` with a coarse pointer) starts on the **Fractal Maze** preset with its accent and theme, plus minimal cards, applied once per browser by `withMobileDefaults` so the drawer's theme toggle keeps working. One column fills the phone width (`.om-masonry-grid` uncapped below `lg`).
 - **Status: in progress.** Build order, checklist, and what has actually landed are tracked in the plan file's commit log — not duplicated here.
 
 ---

@@ -50,7 +50,7 @@ export function isPlaylistUrl(raw: string): boolean {
   return playlistShape(raw).isPlaylist;
 }
 
-// Spotify link detection (SpotiFLAC integration). Mirrors
+// Spotify link detection. Mirrors
 // backend/core/spotiflac.py `parse_spotify_url` — keep the two in sync.
 const SPOTIFY_RE = /(?:open\.spotify\.com\/(?:intl-[a-z]{2}\/)?|spotify:)(track|album|playlist)[:/]([A-Za-z0-9]+)/i;
 
@@ -60,7 +60,7 @@ export function spotifyKind(raw: string): 'track' | 'album' | 'playlist' | null 
   return m ? (m[1].toLowerCase() as 'track' | 'album' | 'playlist') : null;
 }
 
-// Apple Music link detection (second SpotiFLAC front-end, ADR-019). Mirrors
+// Apple Music link detection (ADR-019). Mirrors
 // backend/core/apple_music.py `parse_apple_url` — keep the two in sync.
 const APPLE_RE = /music\.apple\.com\/(?:[a-z]{2}\/)?(song|album|playlist)\/[^/]+\/([A-Za-z0-9.-]+)/i;
 
@@ -74,7 +74,7 @@ export function appleKind(raw: string): 'track' | 'album' | 'playlist' | null {
   return m[1].toLowerCase() as 'album' | 'playlist';
 }
 
-/** Provider that resolves to lossless FLAC via the SpotiFLAC chain. */
+/** A platform whose track links are fetched through the music sources (core/music_fetch). */
 export type LosslessProvider = 'spotify' | 'apple';
 
 /** Detect the lossless provider + entity kind for a link, if any. */

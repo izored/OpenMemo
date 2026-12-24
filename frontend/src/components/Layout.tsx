@@ -383,7 +383,7 @@ export function Layout() {
         // (ADR-021). One lone V1 control on a page with no bottom bar just
         // looked like a leftover, which is what it was.
         if (location.pathname.startsWith('/settings')) return null;
-        // On the Music page the FAB opens the dedicated music modal (SpotiFLAC,
+        // On the Music page the FAB opens the dedicated music modal (music links,
         // uploads, playlists) instead of the generic New-Memo panel.
         const onMusic = location.pathname.startsWith('/music');
         const fabOpen = onMusic ? musicModalOpen : addPanelOpen;

@@ -16,7 +16,7 @@
  * Overridable via env:
  *   PBS_ASSET_URL   explicit python-build-standalone install_only .tar.gz URL
  *   FFMPEG_SRC      path to a local static arm64 ffmpeg to copy (skips download)
- *   FFMPEG_URL      URL of a static arm64 ffmpeg (.zip or raw binary)
+ *   FFMPEG_URL      URL of a static arm64 ffmpeg (.zip, .whl or raw binary)
  *   FFMPEG_SHA256   expected hex digest of the FFMPEG_URL download (integrity)
  *   GITHUB_TOKEN    used for the GitHub API call when present (CI rate limits)
  */
@@ -26,6 +26,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { MAX_MACOS_MAJOR, useOlderWheels } from './older-mac-wheels.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DESKTOP = path.resolve(SCRIPT_DIR, '..');
@@ -95,6 +96,11 @@ if (!fs.existsSync(pythonBin)) die(`Expected interpreter missing at ${pythonBin}
 log('Installing backend requirements (arm64 wheels)…');
 run(`"${pythonBin}" -m pip install --upgrade pip wheel`);
 run(`"${pythonBin}" -m pip install --no-cache-dir -r "${path.join(ROOT, 'backend', 'requirements.txt')}"`);
+const sitePackages = execSync(
+  `"${pythonBin}" -c "import sysconfig; print(sysconfig.get_path('purelib'))"`,
+).toString().trim();
+const swapped = useOlderWheels(pythonBin, sitePackages);
+if (swapped.length) log(`Swapped for builds older Macs can load: ${swapped.join(', ')}`);
 
 // --- 3. backend source -------------------------------------------------------
 log('Copying backend package…');
@@ -130,41 +136,48 @@ if (process.env.FFMPEG_SRC) {
   log(`Copying ffmpeg from FFMPEG_SRC=${process.env.FFMPEG_SRC}`);
   fs.copyFileSync(process.env.FFMPEG_SRC, ffmpegOut);
 } else {
-  // Default arm64 static build. Override with FFMPEG_URL if this 404s.
-  const url =
-    process.env.FFMPEG_URL ||
-    'https://www.osxexperts.net/ffmpeg711arm.zip'; // arm64 static ffmpeg
+  // The maker's own site (osxexperts.net) dropped out of DNS on 2026-12-24 and
+  // took every build with it. imageio-ffmpeg republishes that same arm64 build
+  // on PyPI, where the rest of the backend already comes from. A wheel is a zip.
+  const DEFAULT_URL =
+    'https://files.pythonhosted.org/packages/dc/4d/6dd3d55215c69761ffcdd5042ac761cc8b70f2777f363e0e7850336523d0/imageio_ffmpeg-0.8.2-py3-none-macosx_12_0_arm64.whl';
+  const DEFAULT_SHA256 = '113f7c0b6ea4bbc67005ddb0d8b63ed27a35b01c13c79ea9c459442f627aa4f3';
+  const url = process.env.FFMPEG_URL || DEFAULT_URL;
+  const expected = process.env.FFMPEG_SHA256 || (url === DEFAULT_URL ? DEFAULT_SHA256 : '');
   const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'openmemo-ff-'));
   const dl = path.join(tmp2, path.basename(url));
   await download(url, dl);
-  // Integrity check — the default source is a third-party site, so allow (and
-  // in CI, encourage) pinning the exact artifact by digest.
-  if (process.env.FFMPEG_SHA256) {
+  if (expected) {
     const got = crypto.createHash('sha256').update(fs.readFileSync(dl)).digest('hex');
-    if (got !== process.env.FFMPEG_SHA256.toLowerCase()) {
-      die(`ffmpeg SHA-256 mismatch: expected ${process.env.FFMPEG_SHA256}, got ${got}`);
-    }
+    if (got !== expected.toLowerCase()) die(`ffmpeg SHA-256 mismatch: expected ${expected}, got ${got}`);
     log('ffmpeg SHA-256 verified.');
   }
-  if (dl.endsWith('.zip')) {
-    run(`unzip -o "${dl}" -d "${tmp2}"`);
+  if (/\.(zip|whl)$/.test(dl)) {
+    const out = path.join(tmp2, 'out');
+    run(`unzip -q -o "${dl}" -d "${out}"`);
     const found = fs
-      .readdirSync(tmp2)
-      .find((f) => f === 'ffmpeg' || f.toLowerCase() === 'ffmpeg');
+      .readdirSync(out, { recursive: true })
+      .find((f) => /^ffmpeg(-macos-aarch64-[^/]*)?$/i.test(path.basename(f)) && fs.statSync(path.join(out, f)).isFile());
     if (!found) die(`No 'ffmpeg' binary inside ${url}. Use FFMPEG_SRC to supply one.`);
-    fs.copyFileSync(path.join(tmp2, found), ffmpegOut);
+    fs.copyFileSync(path.join(out, found), ffmpegOut);
   } else {
     fs.copyFileSync(dl, ffmpegOut);
   }
 }
 fs.chmodSync(ffmpegOut, 0o755);
 
-// quick sanity: the binary should be mach-o arm64
-try {
-  const fileOut = execSync(`file "${ffmpegOut}"`).toString();
-  if (!/arm64/.test(fileOut)) log(`⚠ ffmpeg may not be arm64: ${fileOut.trim()}`);
-} catch {
-  /* `file` not critical */
-}
+// Prove the binary does what the app asks of it, instead of shipping a .dmg
+// whose thumbnails and downloads quietly fail: Apple Silicon, loads on macOS 14,
+// fetches over https, muxes AAC into an mp4, and pulls a JPEG frame out of it.
+const ffRead = (cmd) => execSync(cmd, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+if (!/arm64/.test(ffRead(`file "${ffmpegOut}"`))) die('ffmpeg is not an arm64 binary.');
+const minos = Number(ffRead(`otool -l "${ffmpegOut}"`).match(/(?:minos|version) (\d+)\.\d+/)?.[1]);
+if (!(minos <= MAX_MACOS_MAJOR)) die(`ffmpeg needs macOS ${minos}, newer than ${MAX_MACOS_MAJOR}.`);
+if (!/^\s*https$/m.test(ffRead(`"${ffmpegOut}" -hide_banner -protocols`))) die('ffmpeg has no https support.');
+const probe = fs.mkdtempSync(path.join(os.tmpdir(), 'openmemo-ffcheck-'));
+run(`"${ffmpegOut}" -v error -y -f lavfi -i testsrc=d=1:s=320x240 -f lavfi -i sine=d=1 -c:v mpeg4 -c:a aac -shortest -movflags +faststart "${probe}/a.mp4"`);
+run(`"${ffmpegOut}" -v error -y -i "${probe}/a.mp4" -frames:v 1 -vf scale=160:-2 -q:v 4 "${probe}/a.jpg"`);
+if (!fs.statSync(path.join(probe, 'a.jpg')).size) die('ffmpeg could not extract a frame.');
+log(`ffmpeg checked: ${ffRead(`"${ffmpegOut}" -version`).split('\n')[0]} (macOS ${minos}+)`);
 
 log('Done. resources-stage/ is ready for electron-builder.');

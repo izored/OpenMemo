@@ -8,9 +8,100 @@ All notable changes to OpenMemo are documented here.
 <!-- Add entries here as work lands: ### Added / ### Changed / ### Fixed -->
 
 ### Changed
-- 🔒 **The one-off "set your PIN again" dialog is gone.** 3.23.0 moved the app lock off the macOS keychain, and a PIN saved by an older build could not be carried across: reading it back needs the very panel that change removes. openMemo dropped it and said so in a dialog on the launch that found one. That was a modal standing in front of the app before it had even opened, explaining something Settings already shows.
+- 🔒 **Every part that opens a stranger's file or page is patched.** openMemo spends its day reading PDFs, images and web pages it has never seen before, and the libraries doing that reading were the ones furthest behind. They moved first, and nothing you use changes.
+  - pypdf 5.1.0 to 7.4.0. It reads the text out of a saved PDF. The old version had 68 published advisories, most of them a crafted file that hangs it or eats the memory.
+  - Pillow 10.4.0 to 13.0.0. It has 55 fixes behind it, four of them critical. openMemo only uses it to save the JPEG cover of a PDF, so the exposure was small, but the old line is not getting the fixes.
+  - lxml 5.3.0 to 6.2.1. It parses the pages you save. Before 6.1 its default settings could be talked into reading files off your disk.
+  - soupsieve 2.10 to 4.1. It finds things inside those pages, and a crafted selector could hang it.
+  - certifi now has a floor of 2026.10.18. The bundle before it still trusted the emSign roots, whose intermediate keys were compromised, and openMemo fetches from the open web all day.
+- 🌐 **The web server underneath is current again.** FastAPI goes from 0.116.2 to 0.168.1 and Starlette from 0.48 to 1.10. That closes six Starlette advisories: a Range header or an oversized form could stall the app with one request, an unchecked Host header could change the address it thought it was serving, and on Windows a network path could leak your login hash.
+- 🧰 **The frontend packages are patched, and npm audit is back to zero.** It was reporting 17 problems. React Router moves to 7.18.8, which is the only one that ships in the app. The rest are the tools that build and test it: Vite 7.3.8, Vitest 4.1.12, jsdom 29.1.1, ws 8.23.3 and ESLint 10.17. The Vite one was critical, letting anyone on the network run code on a dev server exposed with `--host`.
+- 🧭 **Two old packages stay where they are on purpose.** chromadb, which powers search, stays on 0.5.5. Its advisories are in the server mode openMemo does not run, and the newer line would rewrite your search index. Electron in the Mac app is well behind too, and gets its own release once it has been tested on a real Mac.
 
+- 🔒 **The one-off "set your PIN again" dialog is gone.** 3.23.0 moved the app lock off the macOS keychain, and a PIN saved by an older build could not be carried across: reading it back needs the very panel that change removes. openMemo dropped it and said so in a dialog on the launch that found one. That was a modal standing in front of the app before it had even opened, explaining something Settings already shows.
   The old PIN is still dropped, because a lock nobody can open is worse than a lock switched off, and it is still recorded in the shell log. It just no longer interrupts the launch. Setting a new PIN in Settings takes a few seconds.
+
+### Fixed
+- 🍎 **The Mac app builds again.** GitHub switched off the macOS 14 build machine, so 3.24.0, 3.24.1 and 3.24.2 went out with no `.dmg` and nothing said so. Builds now run on macOS 15, and this release brings the Mac app everything it missed from all three.
+- 🧩 **Building on a newer Mac no longer locks out older ones.** The new build machine would have packed a copy of orjson that only macOS 15 can load, giving you an app that installs fine and then fails to start on macOS 14. The build now swaps in the version older Macs can read, and stops with an error if there isn't one.
+- 🎬 **The Mac app gets its ffmpeg from somewhere that stays up.** ffmpeg makes the video thumbnails and stitches downloads together. The site it came from disappeared, which stopped the Mac build on its own. openMemo now takes the same maker's build from PyPI, checks the file is exactly the expected one, and tries it out on a small clip before packing it. Before this, nothing checked that file at all.
+- 🧪 **The backend tests no longer open a real browser.** Run inside the Docker image, they launched the app's own Chromium, went out to the web, and then one test waited on it forever. GitHub never saw it, because its test machine has no Chromium. Both now behave the same.
+- 📄 **Reading the text of a PDF has real tests.** It had none, so an update could have emptied every new PDF you saved without a single test failing. The new ones build a real PDF and read it back, page by page.
+
+---
+## [3.24.2] - 2026-12-24
+
+### Fixed
+- 🎙️ **Transcribe works again.** Turning speech into text failed on every file, audio or video, before the model heard a second of it. The library that opens media files (PyAV) dropped an option in version 19 that the speech library (faster-whisper) still uses, and openMemo's install did not say which version it needed, so a rebuild picked up the pair that does not work together. The version is now held to the 18 line, which works. A new test decodes a real clip the way the app does, so a mismatch like this fails before a release instead of after it.
+
+- 🗂️ **Any Space in the sidebar can be collapsed, including the one you are in.** The Space on screen was always forced open, so its arrow did nothing, and an empty Space sat there showing "No collections yet" with no way to fold it. The arrow now works on every Space at any time. Clicking the Space itself folds and unfolds it too once you are on its home page; from one of its collections, the first click still takes you to that home page. Opening a Space still drops its collections down, and a reload keeps it the way you left it.
+
+---
+## [3.24.1] - 2026-12-09
+
+### Fixed
+- 🎞️ **An Instagram carousel with clips in it saves the clips, not just their covers.** Without an Instagram login, openMemo reads a carousel by paging through it in a browser and keeping each picture it sees. A clip slide plays from a stream with no picture of its own, so all it found was the clip's cover frame. A post with five clips and one photo came back as six small stills, and no clip was ever downloaded.
+
+  The page already lists every slide in its own data: which ones are clips, and a plain MP4 file for each. openMemo now reads that list first, the same way it reads a logged-in save, so the clips download with the carousel and play on the memo. Covers come in sharper too, 720×900 instead of 512×640. A page that does not carry the list still falls back to paging through it. Memos already saved this way fix themselves with a re-pull.
+
+---
+## [3.24.0] - 2026-12-04
+
+### Added
+- 🎵 **Music sources: point openMemo at the lossless services you choose.** Apple Music and Spotify links stopped saving music in August. The shared relay openMemo pulled them through went offline, and it is not coming back. Settings → Files → Music sources now takes a list of add-on links, in the same `manifest.json` format the BitChord and OpenTune players use.
+
+  When a track link comes in, every source you switched on is asked at once, and openMemo keeps the best FLAC it can prove is the same recording: same title, same artist, length within three seconds, and not an instrumental, karaoke, remix, slowed or sped-up cut. Guests, accents and remaster notes count however each catalogue spells them, so "Peaches (feat. Daniel Caesar & Giveon)" by three artists on Spotify still finds "Peaches" by Justin Bieber, and "GIVĒON" is "Giveon". It reads the first 42 bytes of the file before downloading anything, so a stream that only claims to be lossless is refused. If a source only has its hi-res master as a stream it cannot keep, it is asked once more for CD quality.
+
+  The download lands in a temporary file. It only becomes the memo's file once every byte the server promised has arrived and the whole file decodes to the song's length, so a dropped connection or a file cut short leaves nothing half-written behind. A FLAC you already have is only ever replaced by a better one, never by the same quality again or by a lower resolution. Sources marked streaming only, encrypted streams, playlist-style streams and plain http media are skipped, and a streaming-only source does not count as something that can fetch. An add-on link often carries your own token, so it stays in the settings file on your machine and the app only ever shows its name and host. Plain http works for an add-on on your own network, including `host.docker.internal` and names like `nas.local`.
+
+  The add-on protocol handling and the matching rules are adapted from OpenTune (GPL-3.0, compatible with openMemo's AGPL-3.0), credited in the source.
+
+- 🎧 **Lossy fallback, off unless you turn it on.** When no lossless source has a track, openMemo can take an M4A copy from YouTube Music instead, held to the same title, artist and length rules. It never replaces a FLAC you already have. If one is on disk, it stays, and the memo stays done.
+
+### Changed
+- 🎵 **Music links work whenever anything can fetch them.** The Apple Music and Spotify add flow used to need the relay. Any switched-on music source or the lossy fallback now does the job, and the add sheet says which you will get: lossless FLAC, or lossy M4A when the fallback is all there is. With nothing set up, it says so and points you to the Upload tab or Settings. It also stopped mentioning Qobuz, which openMemo no longer uses.
+
+- 🍎 **An Apple Music track missing from its album page is an error, not track 1.** When the song in a `?i=` link could not be found on the album page, openMemo quietly used the album's first track instead. That track's title and length now steer the music fetch, so it would have fetched a different song.
+
+### Removed
+- 🪦 **The SpotiFLAC relay is gone, code and all.** Its servers stopped answering in August and are not coming back, so the code that talked to them is removed too: the Music relay card in Settings, its browser verification, the `/session-grant` address nginx forwarded for it, and the Qobuz and song.link lookups behind it, including the Qobuz app credentials it shipped with. Music sources replaces it. If you had the relay switched on, nothing breaks: its old switch and session stay in your settings file, unread, and never reach the app.
+
+---
+## [3.23.2] - 2026-10-09
+
+### Fixed
+- 🖼️ **A Facebook album from a page with no username is an album again, not a video that won't play.** Facebook's share link for these posts redirects to `permalink.php?story_fbid=...`, where the post id sits in the query string instead of the path. openMemo only knew the path spellings, so it could not narrow the read to the post. It read the whole page, found nothing it trusted, and filed the post as a video from the domain alone. The download then failed with a red error chip. Three albums landed that way in late September.
+
+  That spelling is understood now. On the live posts the read lands on the post and comes back with all five photos. Memos already saved wrong fix themselves with a re-pull.
+
+- 🎞️ **A Threads post made of clips saves as a carousel of clips, and a single clip saves as a video.** Threads draws every clip as a cover picture stacked on top of the player. openMemo counted the cover as a photo of its own, so a three-clip post read as six items and a one-clip post read as "photo plus clip". The first came out as one video, with the other two clips gone. The second would have come out as a photo.
+
+  The cover now belongs to its clip. A post of clips keeps all of them as a carousel, each slide shows its cover and plays in place on the memo page, and the clips are downloaded next to the memo so they keep working after Meta's links expire. That download follows the same "download videos automatically" setting as any other video. Photo albums are unchanged.
+
+- 📱 **iPhone: Memos fill the screen width, and the app reaches the browser's floating toolbar.** On a phone, a single column of Memos stopped short and hugged the left edge, because each column was capped for desktop. It fills the width now, in line with everything around it. The app also runs right down to the floating bottom bar in Safari and Comet instead of stopping short of it. One thing it cannot do yet is scroll underneath that bar the way an article site does. iOS 26 only draws a page's own scrolling text under the bar, and openMemo is built like an app, with its own scrolling area, so the strip behind the bar shows the page colour. Every iOS browser uses Apple's engine for this, so Safari and Comet behave the same.
+
+- ⌨️ **iPhone: the New Memo sheet sits on top of the keyboard.** Safari does not resize the page when the keyboard opens, so the sheet stayed pinned behind the keys with a gap above them. It now follows the visible part of the screen and rises with the keyboard.
+
+### Changed
+- 🔒 **Dependencies patched.** The web framework moves to a release with the fixes for two public denial-of-service advisories in file-upload parsing (FastAPI 0.116.2, Starlette 0.48, python-multipart 0.0.32), and the frontend picks up React Router 7.18.4, which closes an open-redirect advisory, plus routine minor updates. Nothing you use changes.
+
+- 🃏 **A phone starts with Fractal Maze and minimal cards.** The Appearance panel is desktop-only, so a phone never got to choose and was stuck on the old defaults. The first time openMemo opens on a phone it picks the Fractal Maze background with its green accent and dark theme, plus minimal cards, and remembers that, so the light/dark toggle in the drawer still works afterwards. Below desktop width the cards are always minimal, and new installs default to minimal everywhere. A style you picked on desktop is untouched there.
+
+- 📝 **The note editor moves up a major version, and four security advisories go with the old one.** The editor reads the YAML block at the top of a note with a library called js-yaml, and four advisories against it (GHSA-h67p-54hq-rp68, GHSA-52cp-r559-cp3m, GHSA-5p4m-2wfm-xmqj, GHSA-2883-xcg3-v3hh) all describe the same thing: a crafted YAML block can make the parser burn CPU until the tab stalls. The fix never reached the 3.x editor, so the only way out was the 4.x one.
+
+  Notes read and write exactly as before. Nothing in openMemo's own editor code had to change, because the one thing 4.x removes is a live code sandbox that openMemo never turned on. Dropping it also takes about thirty packages out of the install. The text engine underneath jumped from Lexical 0.35 to 0.48, so the editor now has a test that mounts it and checks that headings, lists, tables, code blocks and pasted Markdown still come through, in the compact toolbar and the full one.
+
+---
+## [3.23.1] - 2026-09-11
+
+### Fixed
+- 🖼️ **A Reddit picture is saved as a picture, not as a video with nothing to play.** Saving a Reddit image from the browser hands openMemo a URL like `reddit.com/media?url=...png`. The domain is `reddit.com`, which openMemo treats as a video host by default, so the memo got filed as a video. The card then had no local file and no embed player, so opening it did the only thing left, which was bounce you out to the original link.
+
+  openMemo now reads what the wrapper carries. Reddit's `/media?url=` redirect is a picture whenever the URL inside it ends in a picture extension, and a `reddit.com/gallery/` link is a picture set. A post permalink at `/r/x/comments/` is still classified from what the post actually holds, so a video thread stays a video and a text thread stays a link. Existing Reddit photo memos that were mistyped will re-file themselves on the next sorter pass, which runs at startup after this release.
+
+- 🧩 **The browser extension's popup loses the white corners.** Four small white wedges sat at the corners of the dark panel, one in each rounded corner, and they looked like a rendering glitch because that is exactly what they were.
+
+  Chrome paints its own window behind an extension popup, and that window is white. The popup was drawn on a see-through page with its own rounded corners cut into the dark panel, so the white underneath showed through the four cut-outs. Chrome has rounded the popup itself for a while now, so the panel no longer rounds its own corners and the page behind it is painted the same near-black as the panel. Nothing else about the popup changed.
 
 ---
 ## [3.23.0] - 2026-09-10

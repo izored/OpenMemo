@@ -26,6 +26,7 @@ caller falls to the next tier. Never raises.
 from __future__ import annotations
 
 import http.cookiejar
+import json
 import logging
 import re
 from pathlib import Path
@@ -209,6 +210,74 @@ def _normalize(item: dict) -> dict | None:
     else:
         base.update({"media_type": "image", "thumbnail": slide["url"]})
     return base
+
+
+# The JSON islands a rendered post page carries. Instagram server-renders the
+# post's own media record into the page for logged-out visitors, in the same
+# shape the media-info API answers with (`carousel_media[]`, `video_versions`,
+# `image_versions2`), nested deep inside a `require` bootstrap. Script bodies
+# are raw JSON, not HTML-escaped, so a regex is enough to lift them out.
+_JSON_SCRIPT_RE = re.compile(
+    r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', re.S | re.I
+)
+
+
+def _find_post_item(data, shortcode: str) -> dict | None:
+    """The media record whose `code` is this post's shortcode, anywhere in `data`.
+
+    Keyed on the shortcode, never on position: the same page bootstraps the
+    grid of OTHER posts around this one, each with its own record, and taking
+    the first media-shaped object found would hand back a neighbour. Walked
+    with an explicit stack because these trees are dozens of levels deep."""
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if node.get("code") == shortcode and (
+                node.get("carousel_media") or node.get("image_versions2")
+            ):
+                return node
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return None
+
+
+def media_from_page(html: str, url: str) -> dict | None:
+    """Resolve a post from its rendered page, in the media-info API's shape.
+
+    The browser tier used to read a carousel by looking at it: page the stage,
+    keep each <img>. A clip slide plays from a `blob:` URL with no poster, so the
+    only picture on stage is its cover frame, and a five-clip carousel came back
+    as five stills with no clip anywhere (verified on a live post 2026-12-09:
+    6 slides, 5 clips, saved as 6 JPEGs). The page already holds the answer in
+    its bootstrap JSON, slide by slide, clips with their progressive MP4s, so
+    this reads that instead and feeds it to the same `_normalize` the API uses.
+
+    None when the page carries no record for this shortcode (a login wall, a
+    layout change), so the caller keeps its look-at-the-page fallback. Never
+    raises."""
+    shortcode = extract_shortcode(url)
+    if not shortcode or not html or shortcode not in html:
+        return None
+    for body in _JSON_SCRIPT_RE.findall(html):
+        if shortcode not in body:
+            continue
+        try:
+            data = json.loads(body)
+        except Exception:
+            continue
+        item = _find_post_item(data, shortcode)
+        if item is None:
+            continue
+        try:
+            resolved = _normalize(item)
+        except Exception:
+            resolved = None
+        if resolved is not None:
+            resolved["shortcode"] = shortcode
+            return resolved
+    return None
 
 
 async def fetch_media_info(url: str, *, cookies_path: Path | None = None) -> dict | None:

@@ -351,30 +351,35 @@ export function Sidebar() {
   const toggleSpace = React.useCallback((id: string) => {
     setExpandedSpaces((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }, []);
-  // The Space you are IN is always shown open, whether or not it is pinned open,
-  // so opening a Space still reveals it and the old behaviour is intact.
-  const openSpaceIds = React.useMemo(
-    () => (activeSpace && !expandedSpaces.includes(activeSpace)
-      ? [...expandedSpaces, activeSpace]
-      : expandedSpaces),
-    [expandedSpaces, activeSpace],
-  );
+  // Entering a Space drops its collections down ONCE. After that the user's own
+  // toggle wins, even for the Space they are in: forcing the active one open is
+  // what made it impossible to collapse. A reload is not an entrance, so the
+  // Space already in the URL at mount keeps whatever state it was left in.
+  const spaceAtMount = React.useRef(location.pathname.match(/^\/space\/([^/]+)/)?.[1] ?? null);
+  React.useEffect(() => {
+    if (!activeSpace) return;
+    const restored = spaceAtMount.current === activeSpace;
+    spaceAtMount.current = null;
+    if (restored) return;
+    // Here rather than in the click handlers: a Space is entered from several pages.
+    setExpandedSpaces((prev) => (prev.includes(activeSpace) ? prev : [...prev, activeSpace]));
+  }, [activeSpace]);
 
   // One query per open Space. `useQueries` rather than a single call because a
   // collection list is per workspace, and more than one Space can be open now.
   const spaceCollQueries = useQueries({
-    queries: openSpaceIds.map((id) => ({
+    queries: expandedSpaces.map((id) => ({
       queryKey: ['collections', id],
       queryFn: () => collectionApi.list(id),
     })),
   });
   const collectionsBySpace = React.useMemo(() => {
     const out: Record<string, Collection[]> = {};
-    openSpaceIds.forEach((id, i) => {
+    expandedSpaces.forEach((id, i) => {
       out[id] = (spaceCollQueries[i]?.data as Collection[] | undefined) || [];
     });
     return out;
-  }, [openSpaceIds, spaceCollQueries]);
+  }, [expandedSpaces, spaceCollQueries]);
   const { data: pinnedMemos = [] } = useQuery({
     queryKey: ['memos', 'pinned'],
     queryFn: () => memoApi.listPinned(),
@@ -475,11 +480,17 @@ export function Sidebar() {
     // syncs the store slice from the param.
     navigate(`/collection/${id}`);
   };
-  // Tapping a Space always opens it (its collections drop down, the library
-  // sections retract). It never closes back to the dashboard — leaving a Space
-  // is the header's "openMemo" back button or a library nav item. Clicking the
-  // open Space again just lands on its catch-all home (clears any collection).
+  // Tapping a Space opens it and its collections drop down. It never closes back
+  // to the dashboard: leaving a Space is the header's "openMemo" button or a
+  // library nav item. From somewhere deeper in the Space (a collection, its
+  // hidden section) the row goes to the Space's home. Already home, there is
+  // nowhere to go, so the row folds and unfolds its collections instead.
   const openSpace = (id: string) => {
+    if (activeSpace === id && location.pathname === `/space/${id}`) {
+      hideSpaceReveal();
+      toggleSpace(id);
+      return;
+    }
     setActiveSpace(id);
     setActiveCollection(null);
     navigate(`/space/${id}`);
@@ -617,7 +628,7 @@ export function Sidebar() {
                   </button>
                 )}
                 {(spaces as Space[]).map((sp) => {
-                  const open = openSpaceIds.includes(sp.id);
+                  const open = expandedSpaces.includes(sp.id);
                   const active = activeSpace === sp.id;
                   const cols = collectionsBySpace[sp.id] || [];
                   return (
@@ -627,7 +638,7 @@ export function Sidebar() {
                         open={open}
                         active={active}
                         onOpen={() => openSpace(sp.id)}
-                        onToggle={(e) => { e.stopPropagation(); toggleSpace(sp.id); }}
+                        onToggle={(e) => { e.stopPropagation(); hideSpaceReveal(); toggleSpace(sp.id); }}
                       />
                       {open && (
                         <div className="om-space-collections" onMouseLeave={hideSpaceReveal}>
