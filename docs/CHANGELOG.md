@@ -10,6 +10,8 @@ All notable changes to OpenMemo are documented here.
 ### Fixed
 - 🎙️ **Transcribe works again.** Turning speech into text failed on every file, audio or video, before the model heard a second of it. The library that opens media files (PyAV) dropped an option in version 19 that the speech library (faster-whisper) still uses, and openMemo's install did not say which version it needed, so a rebuild picked up the pair that does not work together. The version is now held to the 18 line, which works. A new test decodes a real clip the way the app does, so a mismatch like this fails before a release instead of after it.
 
+- 🗂️ **Any Space in the sidebar can be collapsed, including the one you are in.** The Space on screen was always forced open, so its arrow did nothing, and an empty Space sat there showing "No collections yet" with no way to fold it. The arrow now works on every Space at any time. Clicking the Space itself folds and unfolds it too once you are on its home page; from one of its collections, the first click still takes you to that home page. Opening a Space still drops its collections down, and a reload keeps it the way you left it.
+
 ---
 ## [3.24.1] - 2026-12-09
 
