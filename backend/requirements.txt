@@ -34,6 +34,11 @@ apscheduler==3.10.4
 # Local speech-to-text for audio memos. Pulls ctranslate2 + av (bundled
 # ffmpeg) + tokenizers; CPU (int8) or CUDA (float16). Multilingual.
 faster-whisper>=1.0.0
+# faster-whisper asks for any av from 11 up, but its 1.2.1 passes an argument to
+# av.open() that PyAV 19 removed, so every transcription crashed. Fixed on their
+# main branch, not released yet: lift the cap once a release has it. The floor is
+# the first PyAV that no longer leaks memory on every file it decodes.
+av>=18.0.0,<19
 # Reads artist/title tags from uploaded music files (ID3 / MP4 / Vorbis). Tiny,
 # pure-Python; best-effort — ingest works without it (no artist shown). (ADR-010)
 mutagen>=1.47.0
